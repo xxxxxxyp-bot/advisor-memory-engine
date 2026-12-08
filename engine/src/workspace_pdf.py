@@ -1,6 +1,8 @@
 import json
+import os
 import re
 import sys
+from pathlib import Path
 
 try:
     import pymupdf as fitz
@@ -9,6 +11,118 @@ except ImportError:
 
 ADVISOR_NOTE_COLOR = (0.94, 0.74, 0.10)
 ADVISOR_HIGHLIGHT_COLOR = (1.0, 0.92, 0.42)
+ANNOT_NAMES = {
+    "Highlight", "Underline", "StrikeOut", "Squiggly",
+    "Text", "FreeText", "Caret",
+    "Ink", "Line", "Square", "Circle", "Polygon", "PolyLine", "Stamp",
+}
+SKIP_SCAN_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "__MACOSX", ".pytest_cache"}
+ANNOTATED_NAME_RE = re.compile(r"(annotated|reviewed|marked|comment|feedback|批注|审稿|修改)", re.IGNORECASE)
+REVIEW_TEXT_RE = re.compile(r"(review|comment|feedback|审稿|意见|批注)", re.IGNORECASE)
+PAIR_SUFFIXES = (".review.txt", ".review.md", "_review.txt", "_review.md")
+
+
+def scan_history_dir(root_path, max_files=80):
+    root = Path(root_path).expanduser().resolve()
+    if not root.exists():
+        raise FileNotFoundError(f"Path not found: {root}")
+    pdf_files = []
+    text_files = []
+    if root.is_file():
+        if root.suffix.lower() == ".pdf":
+            pdf_files.append(root)
+        elif root.suffix.lower() in (".md", ".txt"):
+            text_files.append(root)
+    else:
+        for cur, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in SKIP_SCAN_DIRS)
+            for fname in sorted(filenames):
+                if fname.startswith("."):
+                    continue
+                fp = Path(cur) / fname
+                suf = fp.suffix.lower()
+                if suf == ".pdf":
+                    pdf_files.append(fp)
+                elif suf in (".md", ".txt"):
+                    text_files.append(fp)
+                if len(pdf_files) + len(text_files) >= int(max_files) * 2:
+                    break
+
+    pdf_files = pdf_files[:int(max_files)]
+    pdf_stems = {p.with_suffix("") for p in pdf_files}
+    annotated_pdfs = []
+    unannotated_pdfs = []
+
+    for pdf_path in pdf_files:
+        annot_count = 0
+        type_counts = {}
+        page_count = 0
+        try:
+            doc = fitz.open(str(pdf_path))
+            page_count = len(doc)
+            for page in doc:
+                for annot in page.annots() or []:
+                    atype = annot.type[1] if annot.type and len(annot.type) > 1 else "Unknown"
+                    if atype in ANNOT_NAMES:
+                        annot_count += 1
+                        type_counts[atype] = type_counts.get(atype, 0) + 1
+            doc.close()
+        except Exception as exc:
+            unannotated_pdfs.append({"path": str(pdf_path), "name": pdf_path.name, "error": str(exc)})
+            continue
+
+        companion_review = None
+        for suf in PAIR_SUFFIXES:
+            cand = pdf_path.with_name(pdf_path.stem + suf)
+            if cand.is_file():
+                companion_review = str(cand)
+                break
+        name_cue = bool(ANNOTATED_NAME_RE.search(pdf_path.stem))
+        recommended = annot_count > 0 or bool(companion_review) or name_cue
+        entry = {
+            "path": str(pdf_path),
+            "name": pdf_path.name,
+            "pageCount": page_count,
+            "annotationCount": annot_count,
+            "annotationTypes": type_counts,
+            "companionReviewText": companion_review,
+            "filenameCue": name_cue,
+            "recommended": recommended,
+        }
+        if recommended:
+            annotated_pdfs.append(entry)
+        else:
+            unannotated_pdfs.append(entry)
+
+    annotated_pdfs.sort(key=lambda x: (-x["annotationCount"], -(1 if x["companionReviewText"] else 0), x["name"]))
+
+    review_texts = []
+    for txt_path in text_files[:int(max_files)]:
+        paired_pdf = None
+        for suf in PAIR_SUFFIXES:
+            if txt_path.name.lower().endswith(suf):
+                stem_cand = txt_path.with_name(txt_path.name[:-len(suf)])
+                if stem_cand in pdf_stems:
+                    paired_pdf = str(stem_cand.with_suffix(".pdf"))
+                    break
+        if paired_pdf or REVIEW_TEXT_RE.search(txt_path.stem):
+            review_texts.append({
+                "path": str(txt_path),
+                "name": txt_path.name,
+                "sizeBytes": txt_path.stat().st_size,
+                "pairedPdf": paired_pdf,
+            })
+
+    return {
+        "ok": True,
+        "rootPath": str(root),
+        "scannedCount": len(pdf_files) + len(text_files),
+        "annotatedPdfs": annotated_pdfs,
+        "unannotatedPdfs": unannotated_pdfs,
+        "reviewTexts": review_texts,
+        "recommendedPdfPaths": [x["path"] for x in annotated_pdfs],
+        "recommendedReviewTexts": [x["path"] for x in review_texts if not x["pairedPdf"]],
+    }
 
 
 def _pick_excerpt_quads(page, excerpt, px, py):
@@ -104,7 +218,10 @@ def export_annotated_pdf(src_pdf, spec_json, out_pdf):
     doc.close()
 
 
-if len(sys.argv) >= 5 and sys.argv[1] == "--export":
+if len(sys.argv) >= 3 and sys.argv[1] == "--scan-history":
+    max_n = int(sys.argv[3]) if len(sys.argv) > 3 else 80
+    print(json.dumps(scan_history_dir(sys.argv[2], max_n), ensure_ascii=False))
+elif len(sys.argv) >= 5 and sys.argv[1] == "--export":
     export_annotated_pdf(sys.argv[2], sys.argv[3], sys.argv[4])
 elif len(sys.argv) > 2:
     doc = fitz.open(sys.argv[1])

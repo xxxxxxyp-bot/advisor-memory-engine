@@ -43,13 +43,58 @@ function findIngestorPython(explicitPath) {
   throw new Error('未找到 pdf-ingestor 虚拟环境 Python，请先运行 npm run setup:advisor -- --setup-python');
 }
 
-async function extractAnnotatedPdfs(inputPath, opts = {}) {
-  if (!inputPath || typeof inputPath !== 'string') {
-    throw new Error('缺少有效的 PDF 文件或目录路径 inputPath');
+async function discoverHistoricalFiles(rootPath, opts = {}) {
+  if (!rootPath || typeof rootPath !== 'string') {
+    throw new Error('缺少扫描目录或文件路径 rootPath');
   }
-  const resolvedInput = path.resolve(inputPath);
-  if (!fs.existsSync(resolvedInput)) {
-    throw new Error(`输入路径不存在：${resolvedInput}`);
+  const resolvedRoot = path.resolve(rootPath);
+  if (!fs.existsSync(resolvedRoot)) {
+    throw new Error(`扫描路径不存在：${resolvedRoot}`);
+  }
+  const pyBin = findIngestorPython(opts.pythonBin);
+  const maxFiles = Number.isInteger(opts.maxFiles) && opts.maxFiles > 0 ? opts.maxFiles : 80;
+  const script = path.resolve(__dirname, 'workspace_pdf.py');
+  const { stdout } = await execFileAsync(pyBin, [script, '--scan-history', resolvedRoot, String(maxFiles)], {
+    maxBuffer: 8 * 1024 * 1024,
+    timeout: opts.timeoutMs || 120000
+  });
+  return JSON.parse(stdout);
+}
+
+async function extractAnnotatedPdfs(inputPath, opts = {}) {
+  const inputPaths = Array.isArray(opts.inputPaths) && opts.inputPaths.length ? opts.inputPaths : null;
+  if ((!inputPath || typeof inputPath !== 'string') && !inputPaths) {
+    throw new Error('缺少有效的 PDF 文件或目录路径 inputPath / inputPaths');
+  }
+  let stagedDir = null;
+  let resolvedInput;
+  if (inputPaths) {
+    stagedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'advisor-pdf-stage-'));
+    for (let i = 0; i < inputPaths.length; i++) {
+      const src = path.resolve(String(inputPaths[i]));
+      if (!fs.existsSync(src)) {
+        fs.rmSync(stagedDir, { recursive: true, force: true });
+        throw new Error(`输入路径不存在：${src}`);
+      }
+      const base = path.basename(src);
+      const dst = path.join(stagedDir, fs.existsSync(path.join(stagedDir, base)) ? `${i}_${base}` : base);
+      try { fs.symlinkSync(src, dst); } catch { fs.copyFileSync(src, dst); }
+      const stem = base.slice(0, -path.extname(base).length);
+      const srcDir = path.dirname(src);
+      for (const suf of ['.review.txt', '.review.md', '_review.txt', '_review.md']) {
+        const comp = path.join(srcDir, stem + suf);
+        if (fs.existsSync(comp)) {
+          const compDst = path.join(stagedDir, `${path.basename(dst, path.extname(dst))}${suf}`);
+          try { fs.symlinkSync(comp, compDst); } catch { fs.copyFileSync(comp, compDst); }
+        }
+      }
+    }
+    resolvedInput = stagedDir;
+  } else {
+    resolvedInput = path.resolve(inputPath);
+    if (!fs.existsSync(resolvedInput)) {
+      throw new Error(`输入路径不存在：${resolvedInput}`);
+    }
   }
 
   const pyBin = findIngestorPython(opts.pythonBin);
@@ -85,10 +130,12 @@ async function extractAnnotatedPdfs(inputPath, opts = {}) {
       bundle,
       cleanup() {
         if (ownedTmp) fs.rmSync(outDir, { recursive: true, force: true });
+        if (stagedDir) fs.rmSync(stagedDir, { recursive: true, force: true });
       }
     };
   } catch (err) {
     if (ownedTmp) fs.rmSync(outDir, { recursive: true, force: true });
+    if (stagedDir) fs.rmSync(stagedDir, { recursive: true, force: true });
     throw err;
   }
 }
@@ -327,9 +374,9 @@ function parseDeltaProposals(raw, bundle, reviewState, concepts = []) {
   return drafts;
 }
 
-async function ingestAnnotatedPdfs({ inputPath, store, engine, callLlm, opts = {} }) {
+async function ingestAnnotatedPdfs({ inputPath, inputPaths, store, engine, callLlm, opts = {} }) {
   if (typeof callLlm !== 'function') throw new Error('ingestAnnotatedPdfs 缺少 callLlm');
-  const extracted = await extractAnnotatedPdfs(inputPath, opts);
+  const extracted = await extractAnnotatedPdfs(inputPath, { ...opts, inputPaths: inputPaths || opts.inputPaths });
   try {
     const { bundle } = extracted;
     const pageIndex = bundle.page_texts_index || {};
@@ -370,7 +417,8 @@ async function ingestAnnotatedPdfs({ inputPath, store, engine, callLlm, opts = {
 
     const submitted = [];
     if (!opts.dryRun) {
-      const source = opts.source || `pdf_ingest:${path.basename(path.resolve(inputPath))}`;
+      const tagBase = inputPath ? path.basename(path.resolve(inputPath)) : `batch_${(inputPaths || opts.inputPaths || []).length}_files`;
+      const source = opts.source || `pdf_ingest:${tagBase}`;
       for (const draft of drafts) {
         const saved = engine.proposeEvolution({ ...draft, source });
         submitted.push({
@@ -424,6 +472,7 @@ async function auditPdf(inputPath, opts = {}) {
 
 module.exports = {
   findIngestorPython,
+  discoverHistoricalFiles,
   extractAnnotatedPdfs,
   auditPdf,
   buildVlmCropPrompt,

@@ -100,6 +100,7 @@ import retrieval from '../engine/src/retrieve.js';
 import extraction from '../engine/src/extract.js';
 import pdfIngest from '../engine/src/pdf_ingest.js';
 import workspace from '../engine/src/review_workspace.js';
+import packs from '../engine/src/packs.js';
 
 const tierOutput = 'Tier 1：仅按激活判据和正反实证审稿。满足放行或豁免条件、或没有 MUST_BLOCK 命中时输出 LGTM。SHOULD_RAISE 可提出非阻塞意见。Tier 2：用 <details> 折叠通用审稿雷达。';
 
@@ -289,16 +290,37 @@ export function apply(ctx, rawConfig) {
       renderCache.clear();
       return approved;
     }],
+    advisor_list_packs: [{}, [], () => packs.listPacks({ store, dataDir: store.dir })],
+    advisor_install_pack: [{
+      packId: { type: 'string', description: '可选领域包 ID（如 robotics-embodied-ai）' },
+      mode: { type: 'string', enum: ['pack', 'empty'], description: 'pack 挂载领域包或按条件子集引入；empty 重置为空记忆库' },
+      includeCriteriaIds: { type: 'array', items: { type: 'string' }, description: '可选：仅引入指定判据 ID 及其关联正反锚点闭环（例如 ["criterion:0","criterion:4"]）' },
+      includeKeywords: { type: 'array', items: { type: 'string' }, description: '可选：按关键词筛选引入特定判据及关联正反锚点' },
+      noDemo: { type: 'boolean', description: '设为 true 时写入 .no-workspace-seed，不再生成内置示例论文' },
+      clearDemoPapers: { type: 'boolean', description: '设为 true 时清理已有工作区里的内置示例论文（保留真实上传 PDF）' },
+      setupPython: { type: 'boolean', description: '设为 true 时在本地自动准备 pdf-ingestor Python 环境' },
+      force: { type: 'boolean', description: '危险开关：仅在用户明确同意覆盖/清空现有记忆时传 true' }
+    }, [], async a => {
+      const res = await packs.installPack({ store, ...a });
+      renderCache.clear();
+      return res;
+    }],
+    advisor_discover_history: [{
+      rootPath: { type: 'string', description: '要自动扫描的历史文件夹路径（如 ~/Desktop/HistoricalReviews）' },
+      maxFiles: { type: 'integer', description: '最多扫描文件数（默认 80）' }
+    }, ['rootPath'], a => pdfIngest.discoverHistoricalFiles(a.rootPath, { maxFiles: a.maxFiles })],
     advisor_ingest_pdf: [{
-      inputPath: { type: 'string', description: '含批注 PDF 文件或目录的绝对路径' },
+      inputPath: { type: 'string', description: '含批注 PDF 文件或目录的绝对路径（或使用 inputPaths）' },
+      inputPaths: { type: 'array', items: { type: 'string' }, description: '由 advisor_discover_history 自动筛选出的一组历史批注 PDF 路径列表' },
       cleanPdf: { type: 'string', description: '可选：无批注原版 PDF 路径，用于像素级精确差分提取笔迹/圈画' },
       reviewText: { type: 'string', description: '可选：配套历史纯文本或 Markdown 审稿意见文件路径' },
       detectFlattened: { type: 'boolean', description: '是否检测扁平化手写笔迹（默认 true）' },
       privacyMode: { type: 'string', enum: ['standard', 'redact_excerpts'], description: '隐私脱敏模式（默认 standard）' },
       maxCropsPerDoc: { type: 'integer', description: '每篇 PDF 最多裁切视觉区域数（默认 30，适配长篇博士论文）' },
       dryRun: { type: 'boolean', description: '仅生成草案预览而不写入 proposals 队列' }
-    }, ['inputPath'], a => pdfIngest.ingestAnnotatedPdfs({
+    }, [], a => pdfIngest.ingestAnnotatedPdfs({
       inputPath: a.inputPath,
+      inputPaths: a.inputPaths,
       store,
       engine,
       callLlm: makeIngestLlmCaller(),
@@ -331,11 +353,17 @@ export function apply(ctx, rawConfig) {
   };
   ctx.inject(['tools'], scope => {
     for (const [name,[properties,required,execute]] of Object.entries(operations)) scope.effect(() =>
-      scope.tools.register({name, description: {advisor_recall:'召回导师判据及正反证据',advisor_propose:'提交待审规则修订',
+      scope.tools.register({name, description: {
+        advisor_list_packs:'列出所有可选领域包（Packages）、内部判据/正反锚点清单以及当前记忆库与 Python 环境状态',
+        advisor_install_pack:'在 DSH 对话中实时加载或部分筛选引入领域包/锚点子集、清空示例论文或初始化空库与 Python 环境',
+        advisor_discover_history:'离线递归扫描用户指定历史文件夹，自动识别并筛选含批注 PDF 与历史审稿文本（跳过纯空白论文）',
+        advisor_recall:'召回导师判据及正反证据',
+        advisor_propose:'提交待审规则修订',
         advisor_decide_proposal:'按导师明确决定审批提案',
-        advisor_ingest_pdf:'从 Mac 批注 PDF（高亮/批注/画笔/配对文本）导入导师个人审稿偏好提案',
+        advisor_ingest_pdf:'从 Mac 批注 PDF（单文件、目录或自动筛选列表 inputPaths + 配套文本）导入导师个人审稿偏好提案',
         advisor_audit_pdf:'审稿前对论文 PDF 执行跨页图查重、矢量小字号、多子图密度与章节篇幅自检',
-        advisor_export_pdf:'将审阅确认后的论文导出为带原生 PDF 批注（统一导师样式）的 PDF 文件'}[name],parameters:{type:'object',properties,required},output:{schema:{type:"object"},render:(_args,value) => [{type:"text",text:name === 'advisor_recall' ? retrieval.renderCards(value) : JSON.stringify(value)}]},execute}));
+        advisor_export_pdf:'将审阅确认后的论文导出为带原生 PDF 批注（统一导师样式）的 PDF 文件'
+      }[name],parameters:{type:'object',properties,required},output:{schema:{type:"object"},render:(_args,value) => [{type:"text",text:name === 'advisor_recall' ? retrieval.renderCards(value) : JSON.stringify(value)}]},execute}));
   });
   ctx.inject(['webServer'], scope => {
     for (const route of viewerRoutes(store,engine,()=>renderCache.clear(),{callLlm:makeIngestLlmCaller()}))
