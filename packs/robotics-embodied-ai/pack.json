@@ -1,0 +1,31 @@
+{
+  "id": "robotics-embodied-ai",
+  "version": "1.0.0",
+  "name": "Robotics, Embodied AI & Tactile Manipulation",
+  "summary": "Distilled academic review criteria, advisor stances, and 78 contrastive positive/negative paper anchors for robotics, tactile sensing, sim-to-real transfer, 3D vision, and VLA manipulation.",
+  "domains": [
+    "robotics",
+    "embodied-ai",
+    "tactile-sensing",
+    "manipulation",
+    "vla",
+    "3d-vision",
+    "sim-to-real"
+  ],
+  "stats": {
+    "nodes": 128,
+    "edges": 108,
+    "concepts": 20,
+    "stances": 4,
+    "criteria": 26,
+    "anchors": 78,
+    "mustBlock": 0
+  },
+  "files": [
+    "nodes.jsonl",
+    "edges.jsonl",
+    "proposals.jsonl",
+    "meta.json"
+  ],
+  "license": "MIT"
+}

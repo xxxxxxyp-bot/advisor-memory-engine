@@ -1,0 +1,15 @@
+node_modules/
+*.tgz
+*.log
+.demo-store/
+.tmp/
+engine/.tmp/
+.DS_Store
+viewer/graph-data.js
+viewer/graph-data.json
+/_local/
+pdf-ingestor/.venv/
+pdf-ingestor/*.egg-info/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "engine": "advisor-memory-engine",
+  "packId": "robotics-embodied-ai",
+  "createdAt": 1796294271809,
+  "counters": {
+    "mode": "direct",
+    "ablation": "full_contrastive",
+    "layer": "all"
+  }
+}

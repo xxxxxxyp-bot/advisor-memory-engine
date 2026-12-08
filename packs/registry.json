@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "description": "Optional pre-trained domain anchor packages for Advisor-Memory-Engine. Core installation starts empty; select a domain pack matching the advisor's research area or bootstrap directly from historical annotated PDFs.",
+  "packs": [
+    {
+      "id": "robotics-embodied-ai",
+      "path": "packs/robotics-embodied-ai",
+      "version": "1.0.0",
+      "name": "Robotics, Embodied AI & Tactile Manipulation",
+      "domains": [
+        "robotics",
+        "embodied-ai",
+        "tactile-sensing",
+        "manipulation",
+        "vla",
+        "3d-vision",
+        "sim-to-real"
+      ],
+      "stats": {
+        "nodes": 128,
+        "edges": 108,
+        "concepts": 20,
+        "stances": 4,
+        "criteria": 26,
+        "anchors": 78
+      },
+      "installCommand": "npm run setup:advisor -- --pack robotics-embodied-ai"
+    }
+  ]
+}

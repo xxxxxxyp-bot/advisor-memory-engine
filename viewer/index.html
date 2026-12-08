@@ -1,0 +1,60 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Advisor Memory · Review Workspace</title><script>if(location.protocol==='file:')location.replace('offline.html')</script><link rel="stylesheet" href="/advisor-memory/styles.css">
+<header><div class="brand"><b class="mark">M</b><div><strong>ADVISOR MEMORY</strong><small>Manuscript review workspace</small></div></div><span id="counts"></span><button id="propose">Proposals <b id="badge">0</b></button><label class="dark">+ Import PDF<input hidden type="file" id="upload" accept=".pdf"></label></header>
+<main id="overview"><div class="heading"><div><small>KNOWLEDGE GRAPH</small><h1>Memory network</h1></div><span class="live">● Live archive</span></div><section id="stage"><canvas></canvas><nav id="layers"></nav><aside hidden id="inspect"></aside><nav id="hud">Orbit 3D <button>−</button><output>100%</output><button>+</button><button>Reset</button></nav></section><div id="queues"></div></main><main hidden id="review"></main><dialog id="drawer"><button onclick="drawer.close()">Close ×</button><h2>Evolution proposals</h2><div id="proposals"></div></dialog><output id="notice" role="status"></output><script>
+function proposalCard(p, nodes, online) {
+  const row = document.createElement('details');
+  function add(parent, tag, text) {
+    const element = document.createElement(tag);
+    element.textContent = text;
+    parent.append(element);
+    return element;
+  }
+  const status = {pending:'待审批',approved:'已批准',rejected:'已拒绝',applying:'批准中'}[p.status] || p.status;
+  add(row, 'summary', status + ' · ' + p.draftCriterion.content);
+  add(row, 'p', '操作：' + p.action);
+  function criterion(title, c) {
+    const section = add(row, 'section', '');
+    add(section, 'h4', title);
+    if (!c) { add(section,'p','目标判据未包含在此图谱中'); return; }
+    add(section, 'p', c.severity + ' · ' + c.content);
+    add(section, 'p', '触发：' + (c.triggerCondition || '未指定'));
+    add(section, 'p', '放行：' + (c.passCondition || '未指定'));
+  }
+  if (p.targetCriterionId) criterion('旧判据 · SUPERSEDES 目标', nodes.find(n => n.id === p.targetCriterionId));
+  criterion('拟议判据', p.draftCriterion);
+  for (const ep of p.episodes || []) {
+    const section = add(row, 'section', '');
+    add(section, 'h4', ep.exception ? '豁免案例' : ep.verdict === 'BLOCK' ? '阻塞案例' : '放行 / LGTM');
+    add(section, 'p', ep.excerptVerified === true ? '已匹配会话原文' :
+      ep.excerptVerified === false ? '待核对原文' : '尚无核验记录');
+    add(section, 'blockquote', ep.manuscriptExcerpt);
+    add(section, 'p', '评语：' + ep.reviewComment);
+  }
+  if (p.status === 'pending') for (const approve of [true,false]) {
+    const action = approve ? '批准' : '拒绝';
+    const body = JSON.stringify({id:p.id,approve});
+    if (online) {
+      const button = add(row, 'button', action);
+      button.onclick = async () => {
+        button.disabled = true;
+        try {
+          const result = await fetch('/advisor-memory/proposals',{method:'POST',
+            headers:{'Content-Type':'application/json'},body});
+          if (!result.ok) throw Error((await result.json()).error);
+          boot();
+        } catch (e) { button.disabled = false; alert(e.message); }
+      };
+    } else {
+      const link = add(row, 'a', '导出' + action + '动作');
+      link.href = 'data:application/json,' + encodeURIComponent(body);
+      link.download = p.id + '.json';
+    }
+  }
+  return row;
+}
+
+function useData(raw, from) {
+  proposals.replaceChildren(...raw.proposals.map(p=>proposalCard(p,raw.nodes,true)));
+  badge.textContent=raw.proposals.filter(p=>p.status==='pending').length;
+}
+</script><script type="module" src="/advisor-memory/app.js"></script></html>

@@ -1,0 +1,14 @@
+- insert:
+    - id: advisor-memory
+      name: advisor-memory-engine
+      config:
+        dataDir: ''
+        budgetTokens: 0
+        reasoningEffort: 'off'
+        enabled: true
+        provider: ''
+        model: ''
+        recallAllActive: true
+        reviewMode: false
+        debugLog: false
+        taskTimeoutMs: 120000

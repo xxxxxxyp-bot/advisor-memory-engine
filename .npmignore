@@ -1,0 +1,11 @@
+engine/.tmp
+engine/.tmp/**
+pdf-ingestor/.venv
+pdf-ingestor/.venv/**
+**/__pycache__
+**/__pycache__/**
+*.pyc
+**/*.pyc
+*.egg-info
+*.egg-info/**
+.pytest_cache

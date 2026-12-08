@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  node-and-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python pdf-ingestor dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pymupdf pillow -e ./pdf-ingestor
+      - name: Run Python pdf-ingestor tests
+        run: python -m unittest discover -s pdf-ingestor/tests -v
+      - name: Run Node engine & workspace tests
+        run: npm test

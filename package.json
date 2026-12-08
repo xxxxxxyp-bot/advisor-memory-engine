@@ -1,0 +1,76 @@
+{
+  "name": "advisor-memory-engine",
+  "version": "1.2.2",
+  "description": "Advisor-Memory-Engine · 学术审稿与导师人格记忆",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "academic-review",
+    "advisor-memory",
+    "knowledge-graph",
+    "pdf-review",
+    "pdf-annotation",
+    "llm",
+    "agent"
+  ],
+  "type": "module",
+  "main": "lib/memory-hub.js",
+  "bin": {
+    "dsh-memory-graph": "bin/cli.mjs"
+  },
+  "files": [
+    "lib",
+    "engine",
+    "installer",
+    "bin",
+    "docs",
+    "examples",
+    "viewer",
+    "packs",
+    "AGENT_INSTALL.md",
+    "pdf-ingestor",
+    "README.md",
+    "README.en.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "dsh",
+    "cordis.patch.yml"
+  ],
+  "scripts": {
+    "install:integration": "node installer/install.mjs",
+    "check": "node installer/install.mjs --check",
+    "uninstall": "node installer/install.mjs --uninstall",
+    "test": "node engine/test/run.js",
+    "setup:advisor": "node bin/setup-advisor.mjs",
+    "graph": "node engine/tools/export_graph.js",
+    "viewer": "node bin/viewer-server.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xxxxxxyp-bot/advisor-memory-engine.git"
+  },
+  "homepage": "https://github.com/xxxxxxyp-bot/advisor-memory-engine#readme",
+  "bugs": {
+    "url": "https://github.com/xxxxxxyp-bot/advisor-memory-engine/issues"
+  },
+  "exports": {
+    ".": "./dsh/host.mjs",
+    "./memory-hub": "./lib/memory-hub.js",
+    "./*": "./*",
+    "./client": "./dsh/client.js"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "dependencies": {}
+}
