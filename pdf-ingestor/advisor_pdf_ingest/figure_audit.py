@@ -13,19 +13,24 @@ import pymupdf as fitz
 from PIL import Image
 
 FRONT_BACK_RE = re.compile(
-    r"^(?:abstract|declaration|acknowledg|list of\b|contents|table of contents|introduction|conclusion|conclusions|summary|supplementary|appendix|bibliography|references)\b",
+    r"^(?:[\d.]+\s*)?(?:abstract|declaration|acknowledg|list of\b|contents|table of contents|introduction|conclusion|conclusions|summary|supplementary|appendix|bibliography|references|摘要|目录|插图清单|附表清单|符号说明|缩略语|绪论|引言|结论|总结|总结与展望|参考文献|致谢|附录|攻读学位期间|声明|独创性声明)\b",
     re.IGNORECASE,
 )
 SUBPANEL_RE = re.compile(r"\(([A-Ha-h])\)")
-FIG_LINE_RE = re.compile(r"(?:Figure|Fig\.)\s+\d+(?:\.\d+)?\s*[:.]", re.IGNORECASE)
+FIG_LINE_RE = re.compile(r"(?:Figure|Fig\.|图)\s*\d+(?:\.\d+)?\s*[:.：]?", re.IGNORECASE)
 
 
 def _dhash64(img_bytes: bytes) -> tuple[int, int] | None:
     """Compute 64-bit difference hash + dynamic range using tobytes() (no deprecated APIs)."""
     try:
-        with Image.open(io.BytesIO(img_bytes)) as im:
-            gray = im.convert("L").resize((9, 8), Image.Resampling.BILINEAR)
-            px = gray.tobytes()
+        prev_max = Image.MAX_IMAGE_PIXELS
+        Image.MAX_IMAGE_PIXELS = 80_000_000
+        try:
+            with Image.open(io.BytesIO(img_bytes)) as im:
+                gray = im.convert("L").resize((9, 8), Image.Resampling.BILINEAR)
+                px = gray.tobytes()
+        finally:
+            Image.MAX_IMAGE_PIXELS = prev_max
     except Exception:
         return None
     contrast = max(px) - min(px)
@@ -68,6 +73,15 @@ def audit_pdf(
         raise FileNotFoundError(f"PDF file not found: {p}")
 
     doc = fitz.open(str(p))
+    if doc.needs_pass:
+        unlocked = False
+        try:
+            unlocked = bool(doc.authenticate(""))
+        except Exception:
+            unlocked = False
+        if not unlocked and doc.needs_pass:
+            doc.close()
+            raise ValueError(f"PDF is password-protected (open password required): {p}")
     try:
         num_pages = len(doc)
         toc = doc.get_toc() or []
@@ -109,7 +123,7 @@ def audit_pdf(
             for info in page.get_images(full=True) or []:
                 xref = int(info[0])
                 pw, ph = int(info[2]), int(info[3])
-                if pw < 80 or ph < 80:
+                if pw < 80 or ph < 80 or (pw * ph) > 40_000_000:
                     continue
                 xref_pages.setdefault(xref, set()).add(page_num)
                 try:

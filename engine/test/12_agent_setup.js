@@ -72,7 +72,7 @@ describe('Conversational DSH Agent setup & history auto-discovery', () => {
 
   it('clears built-in demo papers while preserving real uploaded PDFs and resets safely when forced', () => withDir(async dir => {
     const engine = await MemoryEngine.open({ dir });
-    const ws = ReviewWorkspace.open(dir);
+    const ws = ReviewWorkspace.open(dir, { seed: true });
     ws.ensureSeeded();
     const realPdf = path.join(dir, 'sample.pdf');
     makePdf(realPdf, false);

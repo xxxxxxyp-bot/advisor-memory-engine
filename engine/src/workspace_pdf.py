@@ -29,6 +29,79 @@ REVIEW_TEXT_RE = re.compile(r"(review|comment|feedback|审稿|意见|批注)", r
 PAIR_SUFFIXES = (".review.txt", ".review.md", "_review.txt", "_review.md")
 
 
+def _open_pdf_checked(pdf_path):
+    doc = fitz.open(str(pdf_path))
+    if doc.needs_pass:
+        unlocked = False
+        try:
+            unlocked = bool(doc.authenticate(""))
+        except Exception:
+            unlocked = False
+        if not unlocked and doc.needs_pass:
+            doc.close()
+            raise ValueError("PDF is password-protected (open password required). Please unlock/decrypt it first.")
+    if len(doc) == 0:
+        doc.close()
+        raise ValueError("PDF contains zero pages.")
+    return doc
+
+
+def _sort_blocks_reading_order(items, pr):
+    """Order blocks cleanly for single-column or 2-column academic layouts."""
+    if len(items) < 4 or pr.width <= 0:
+        return items
+    mid_x = pr.x0 + pr.width * 0.5
+    left = [it for it in items if it[0].x1 <= pr.x0 + pr.width * 0.52]
+    right = [it for it in items if it[0].x0 >= pr.x0 + pr.width * 0.48]
+    if len(left) < 2 or len(right) < 2:
+        return items
+    col_top = min(min(it[0].y0 for it in left), min(it[0].y0 for it in right))
+    col_items_set = {id(it) for it in left} | {id(it) for it in right}
+    spanning_top = [it for it in items if id(it) not in col_items_set and it[0].y0 <= col_top + 4]
+    spanning_rest = [it for it in items if id(it) not in col_items_set and it[0].y0 > col_top + 4]
+    spanning_top.sort(key=lambda it: (it[0].y0, it[0].x0))
+    left.sort(key=lambda it: (it[0].y0, it[0].x0))
+    right.sort(key=lambda it: (it[0].y0, it[0].x0))
+    spanning_rest.sort(key=lambda it: (it[0].y0, it[0].x0))
+    # Keep wide header banner first; place mid-page spanning tables/figures between or after cols
+    return spanning_top + left + right + spanning_rest
+
+
+def _inspect_text_quality(doc, pages):
+    total_chars = 0
+    garbled_chars = 0
+    image_pages = 0
+    for page_idx, pg_obj in enumerate(pages):
+        txt = "".join(b.get("text", "") for b in pg_obj.get("textBlocks", []))
+        stripped = re.sub(r"\s+", "", txt)
+        total_chars += len(stripped)
+        for ch in stripped:
+            code = ord(ch)
+            if ch == "\ufffd" or 0xE000 <= code <= 0xF8FF or (code < 32):
+                garbled_chars += 1
+        try:
+            if doc[page_idx].get_images(full=False):
+                image_pages += 1
+        except Exception:
+            pass
+
+    if len(doc) == 1 and total_chars < 600:
+        first_txt = " ".join(b.get("text", "") for b in pages[0].get("textBlocks", [])).lower()
+        emb_count = 0
+        try:
+            emb_count = doc.embfile_count()
+        except Exception:
+            emb_count = 0
+        if ("please wait" in first_txt and ("adobe reader" in first_txt or "pdf viewer" in first_txt)) or emb_count > 0:
+            return "portfolio_or_xfa", total_chars
+
+    if total_chars < 60 and (image_pages > 0 or len(doc) >= 1):
+        return "scanned_no_text", total_chars
+    if total_chars >= 40 and (garbled_chars / max(1, total_chars)) > 0.25:
+        return "garbled_cmap", total_chars
+    return "ok", total_chars
+
+
 def scan_history_dir(root_path, max_files=80):
     root = Path(root_path).expanduser().resolve()
     if not root.exists():
@@ -65,7 +138,7 @@ def scan_history_dir(root_path, max_files=80):
         type_counts = {}
         page_count = 0
         try:
-            doc = fitz.open(str(pdf_path))
+            doc = _open_pdf_checked(pdf_path)
             page_count = len(doc)
             for page in doc:
                 for annot in page.annots() or []:
@@ -136,14 +209,23 @@ def _pick_excerpt_quads(page, excerpt, px, py):
     clean = re.sub(r"\s+", " ", str(excerpt or "")).strip()
     if len(clean) < 4:
         return []
+    dehyph = re.sub(r"(\w)-\s+(\w)", r"\1\2", clean)
     candidates = [clean[:140]]
-    for part in re.split(r"(?<=[.!?。；])\s+", clean):
+    if dehyph != clean:
+        candidates.append(dehyph[:140])
+    for part in re.split(r"(?<=[.!?。；])\s+", dehyph):
         part = part.strip()
         if len(part) >= 12:
             candidates.append(part[:120])
             break
-    if len(clean) > 48:
-        candidates.append(clean[:64])
+    if len(dehyph) > 48:
+        candidates.append(dehyph[:64])
+    words = dehyph.split()
+    if len(words) >= 6:
+        candidates.append(" ".join(words[:10]))
+        candidates.append(" ".join(words[:6]))
+        if len(words) >= 8:
+            candidates.append(" ".join(words[2:8]))
 
     for query in candidates:
         hits = page.search_for(query)
@@ -188,7 +270,7 @@ def _build_demo_pdf(payload):
 
 def export_annotated_pdf(src_pdf, spec_json, out_pdf):
     payload = json.loads(open(spec_json, encoding="utf-8").read())
-    doc = _build_demo_pdf(payload) if src_pdf == "--blank" else fitz.open(src_pdf)
+    doc = _build_demo_pdf(payload) if src_pdf == "--blank" else _open_pdf_checked(src_pdf)
     author = str(payload.get("author") or "Advisor")
     placed_on_page = {}
 
@@ -221,7 +303,10 @@ def export_annotated_pdf(src_pdf, spec_json, out_pdf):
         note.set_info(title=author, subject="Review Comment", content=text)
         note.update()
 
-    doc.save(out_pdf, deflate=True)
+    try:
+        doc.save(out_pdf, deflate=True, garbage=3, encryption=fitz.PDF_ENCRYPT_NONE)
+    except Exception:
+        doc.save(out_pdf, deflate=True)
     doc.close()
 
 
@@ -231,22 +316,43 @@ if len(sys.argv) >= 3 and sys.argv[1] == "--scan-history":
 elif len(sys.argv) >= 5 and sys.argv[1] == "--export":
     export_annotated_pdf(sys.argv[2], sys.argv[3], sys.argv[4])
 elif len(sys.argv) > 2:
-    doc = fitz.open(sys.argv[1])
+    doc = _open_pdf_checked(sys.argv[1])
     page = doc[int(sys.argv[2]) - 1]
-    page.get_pixmap(dpi=int(sys.argv[3]), alpha=False).save(sys.argv[4])
+    req_dpi = int(sys.argv[3])
+    max_dim = max(float(page.rect.width or 1.0), float(page.rect.height or 1.0), 1.0)
+    eff_dpi = min(req_dpi, max(36, int(2400.0 * 72.0 / max_dim)))
+    page.get_pixmap(dpi=eff_dpi, alpha=False).save(sys.argv[4])
+    doc.close()
 else:
-    doc = fitz.open(sys.argv[1])
+    doc = _open_pdf_checked(sys.argv[1])
     pages = []
     for page in doc:
-        w, h = page.rect.width, page.rect.height
-        blocks = []
+        pr = page.rect
+        w = max(float(pr.width), 1.0)
+        h = max(float(pr.height), 1.0)
+        raw_items = []
         for b in page.get_text("blocks", sort=True):
             if b[6] != 0:
                 continue
-            rect = (fitz.Rect(b[:4]) * page.rotation_matrix) & page.rect
+            txt = str(b[4] or "").strip()
+            if not txt:
+                continue
+            rect = fitz.Rect(b[:4]) & pr
             if not rect.is_empty:
-                blocks.append(dict(text=b[4].strip(), x=rect.x0/w, y=rect.y0/h,
-                                   w=rect.width/w, h=rect.height/h))
-        pages.append(dict(pageNumber=page.number+1, width=w, height=h,
+                raw_items.append((rect, txt))
+        ordered_items = _sort_blocks_reading_order(raw_items, pr)
+        blocks = []
+        for rect, txt in ordered_items:
+            nx = max(0.0, min(1.0, (rect.x0 - pr.x0) / w))
+            ny = max(0.0, min(1.0, (rect.y0 - pr.y0) / h))
+            nw = max(0.0, min(1.0 - nx, rect.width / w))
+            nh = max(0.0, min(1.0 - ny, rect.height / h))
+            blocks.append(dict(text=txt, x=nx, y=ny, w=nw, h=nh))
+        pages.append(dict(pageNumber=page.number + 1, width=w, height=h,
                           title="", sections=[], textBlocks=blocks))
-    print(json.dumps(dict(metadata=doc.metadata, pages=pages)))
+    text_quality, total_chars = _inspect_text_quality(doc, pages)
+    meta = dict(doc.metadata or {})
+    meta["textQuality"] = text_quality
+    meta["totalChars"] = total_chars
+    doc.close()
+    print(json.dumps(dict(metadata=meta, pages=pages)))

@@ -57,13 +57,25 @@ const STOP_WORDS = new Set([
   'number','value','values','order','point','points','state','space','field','feature','features','image','images',
   'object','objects','robot','robots','robotic','criteria','criterion','condition','evidence','claim','claims'
 ]);
-const FRONT_BACK_HEADING_RE = /^\s*(?:abstract|declaration|acknowledg(?:e)?ments?|list\s+of\s+(?:figures|tables|abbreviations|algorithms|symbols)|table\s+of\s+contents|contents|dedication|references|bibliography|appendix|目\s*录|致\s*谢|参考文献|声\s*明)\b/i;
+const FRONT_BACK_HEADING_RE = /^\s*(?:abstract|declaration|acknowledg(?:e)?ments?|list\s+of\s+(?:figures|tables|abbreviations|algorithms|symbols)|table\s+of\s+contents|contents|dedication|references|bibliography|appendix|摘\s*要|目\s*录|插图清单|附表清单|符号说明|缩略语|致\s*谢|参考文献|声\s*明|独创性声明|攻读学位期间|附\s*录)\b/i;
 const TOC_LEADER_RE = /(?:\.{4,}|…{2,})\s*\d+\s*$/m;
-const FIG_CAP_RE = /(?:Figure|Fig\.|Table)\s+\d+/i;
+const FIG_CAP_RE = /(?:Figure|Fig\.|Table|图|表)\s*\d+/i;
+const ZH_STOP_PAIRS = new Set(['我们','论文','方法','模型','实验','结果','分析','研究','通过','采用','提出','验证','对比','提升','表明','基于','针对','进行','可以','具有','问题','设计','系统','结构','内容','章节','所示']);
 
 function tokenizeTrigger(text) {
-  const tokens = String(text || '').toLowerCase().match(/[a-z]{4,}|[\u3400-\u9fff]{2,}/g) || [];
-  return [...new Set(tokens.filter(w => !STOP_WORDS.has(w)))];
+  const raw = String(text || '').toLowerCase();
+  const en = (raw.match(/[a-z]{4,}/g) || []).filter(w => !STOP_WORDS.has(w));
+  const zh = [];
+  for (const seg of (raw.match(/[\u3400-\u9fff]{2,}/g) || [])) {
+    if (seg.length <= 4) {
+      if (!ZH_STOP_PAIRS.has(seg)) zh.push(seg);
+    }
+    for (let i = 0; i <= seg.length - 2; i++) {
+      const bi = seg.slice(i, i + 2);
+      if (!ZH_STOP_PAIRS.has(bi)) zh.push(bi);
+    }
+  }
+  return [...new Set([...en, ...zh])];
 }
 
 function pinX(block) {
@@ -109,9 +121,9 @@ function selectBodyCandidates(pages, audit) {
       const b = page.textBlocks[idx];
       const txt = String(b.text || '').trim();
       if (isLongDoc) {
-        if (txt.length < 70 || b.y < 0.06 || b.y > 0.93 || TOC_LEADER_RE.test(txt)) continue;
+        if (txt.length < 45 || b.y < 0.05 || b.y > 0.94 || TOC_LEADER_RE.test(txt)) continue;
       } else {
-        if (txt.length < 20 || b.y < 0.04 || b.y > 0.95) continue;
+        if (txt.length < 16 || b.y < 0.04 || b.y > 0.95) continue;
       }
       candidates.push({ pageNumber: page.pageNumber, blockIndex: idx, block: b, lower: txt.toLowerCase() });
     }
@@ -283,9 +295,22 @@ function hasPdfHeaderFile(filePath) {
     fs.closeSync(fd);
   }
 }
+function textQualityWarning(metadata) {
+  const q = metadata?.textQuality;
+  if (q === 'scanned_no_text') {
+    return 'Scanned / image-only PDF (no selectable text layer detected). Page preview works normally, but text-based auto-review will be limited unless OCR is applied.';
+  }
+  if (q === 'garbled_cmap') {
+    return 'Garbled font encoding (missing ToUnicode CMap). Visual preview is accurate, while extracted text may be incomplete for automated review.';
+  }
+  if (q === 'portfolio_or_xfa') {
+    return 'PDF Portfolio or XFA dynamic form container detected. Export as a standard static PDF before reviewing.';
+  }
+  return null;
+}
 class ReviewWorkspace {
   static open(dir, options) { return new ReviewWorkspace(dir,options); }
-  constructor(dir,{seed=true}={}) { this.dir=path.join(dir,'workspace'); this.file=path.join(this.dir,'papers.json'); this.seed=seed && !fs.existsSync(path.join(dir,'.no-workspace-seed')); }
+  constructor(dir,{seed=false}={}) { this.dir=path.join(dir,'workspace'); this.file=path.join(this.dir,'papers.json'); this.seed=seed && !fs.existsSync(path.join(dir,'.no-workspace-seed')); }
   write(all) {
     const tmp=this.file+'.'+randomUUID();
     fs.writeFileSync(tmp,JSON.stringify(all),{mode:0o600}); fs.renameSync(tmp,this.file);
@@ -319,6 +344,8 @@ class ReviewWorkspace {
     if(!p) return cur;
     if(Array.isArray(pages) && pages.length) {
       p.pages=pages; p.pageCount=pages.length; delete p.parseError;
+      const warn=textQualityWarning(metadata);
+      if(warn) p.textWarning=warn; else delete p.textWarning;
       const inferred=inferMetadataFields(pages,metadata,p.title,'','');
       if(p.firstAuthor==='Unknown author' && inferred.firstAuthor!=='Unknown author') p.firstAuthor=inferred.firstAuthor;
       p.updatedAt=Date.now(); this.write(all);
@@ -349,6 +376,8 @@ class ReviewWorkspace {
     const edition=1+Math.max(0,...all.filter(p=>norm(p.title)===norm(title)).map(p=>p.edition));
     const paper={id,title,firstAuthor,edition,status:'todo',pdfPath,pageCount:pages.length,pages,annotations:[],createdAt:Date.now(),updatedAt:Date.now()};
     if(parseError) paper.parseError=parseError;
+    const warn=textQualityWarning(metadata);
+    if(warn) paper.textWarning=warn;
     all.push(paper); this.write(all); return paper;
   }
   async renderPdfPage(id,num,dpi=144) {
@@ -403,18 +432,21 @@ class ReviewWorkspace {
         if(c.severity==='IGNORE') continue;
         const trigTokens=tokenizeTrigger([c.triggerCondition,c.content,...(Array.isArray(c.keywords)?c.keywords:[])].join(' '));
         const simpleTrigger=trigTokens.length<=2;
-        const specificTokens=simpleTrigger?trigTokens:trigTokens.filter(t=>(df.get(t)||0)/N<=0.35);
+        const maxDfRatio=N<=2?1.0:0.35;
+        const specificTokens=simpleTrigger?trigTokens:trigTokens.filter(t=>(df.get(t)||0)/N<=maxDfRatio);
         if(!specificTokens.length) continue;
         let best=null;
+        const minScore=N<=5?2.5:5.5;
         for(const cand of candidates) {
           const hits=specificTokens.filter(t=>cand.lower.includes(t));
           if(!hits.length) continue;
-          if(isLongDoc && !simpleTrigger) {
+          if(isLongDoc && !simpleTrigger && N>=3) {
             const score=hits.reduce((sum,t)=>sum+Math.log((N+1)/((df.get(t)||0)+1)),0);
-            if(hits.length<3 && !(hits.length>=2 && score>=5.5)) continue;
+            if(hits.length<3 && !(hits.length>=2 && score>=minScore)) continue;
             if(!best || score>best.score) best={cand,score,hits};
           } else {
-            if(!best) best={cand,score:hits.length,hits};
+            if(hits.length<2 && !simpleTrigger) continue;
+            if(!best || hits.length>best.score) best={cand,score:hits.length,hits};
           }
         }
         if(best) scored.push({c,best});
@@ -441,6 +473,12 @@ class ReviewWorkspace {
       if(p.status!=='todo' && !force) throw Error('Already reviewed');
       const keptManual=force?p.annotations.filter(a=>a.source==='manual'):[];
       p.annotations=[...keptManual,...generated];
+      if(!p.annotations.length && p.textWarning && p.pages[0]) {
+        p.annotations.push({
+          ...annotation(1,{x:0.88,y:0.12,text:''},p.textWarning),
+          severity:'TIER2_RADAR'
+        });
+      }
       if(!p.annotations.length && !cards.length && !p.pdfPath && p.pages[1]?.textBlocks?.[0]) {
         p.annotations.push(annotation(2,p.pages[1].textBlocks[0],'Include the number of independent trials for each material comparison.'));
       }
@@ -523,4 +561,6 @@ class ReviewWorkspace {
     }
   }
 }
-module.exports={ReviewWorkspace};
+ReviewWorkspace.DEMO_TITLES=titles;
+ReviewWorkspace.isDemoPaper=(p)=>Boolean(p && !p.pdfPath && titles.includes(p.title));
+module.exports={ReviewWorkspace,DEMO_TITLES:titles};

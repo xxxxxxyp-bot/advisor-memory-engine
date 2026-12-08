@@ -15,9 +15,9 @@ function testPythonBin(){
   ].filter(Boolean);
   return cands.find(p=>fs.existsSync(p))||'python3';
 }
-async function fixture(test){
+async function fixture(test,seed=false){
   const dir=tmpDir('review-workspace');
-  try {await test(dir,ReviewWorkspace.open(dir),await MemoryEngine.open({dir}));}
+  try {await test(dir,ReviewWorkspace.open(dir,{seed}),await MemoryEngine.open({dir}));}
   finally {fs.rmSync(dir,{recursive:true,force:true});}
 }
 // A complete single-page PDF with a metadata dictionary and one selectable line.
@@ -34,16 +34,20 @@ function sample(){
   return Buffer.from(pdf+'trailer\n<< /Size 7 /Root 1 0 R /Info 6 0 R >>\nstartxref\n'+start+'\n%%EOF');
 }
 describe('Paper review workspace',()=>{
-  it('lazily seeds isolated paper queues and respects disabled seeding',()=>fixture((dir,ws)=>{
-    const nodes=path.join(dir,'nodes.jsonl');
-    const original=fs.existsSync(nodes)?fs.readFileSync(nodes):null;
-    assert.ok(!fs.existsSync(ws.dir));const all=ws.ensureSeeded();
-    assert.equal(all.filter(p=>p.status==='waiting_for_check').length,4);
-    assert.equal(all.filter(p=>p.status==='todo'&&!p.annotations.length).length,6);
-    assert.deepEqual(JSON.parse(fs.readFileSync(ws.file)),all);
-    assert.deepEqual(fs.existsSync(nodes)?fs.readFileSync(nodes):null,original);
-    assert.deepEqual(ReviewWorkspace.open(path.join(dir,'empty'),{seed:false}).ensureSeeded(),[]);
-  }));
+  it('starts cleanly with an empty queue by default and seeds only when opted in without marker',()=>{
+    const cleanDir=tmpDir('review-default-empty');
+    try {
+      const wsClean=ReviewWorkspace.open(cleanDir);
+      assert.deepEqual(wsClean.ensureSeeded(),[]);
+    } finally { fs.rmSync(cleanDir,{recursive:true,force:true}); }
+    return fixture((dir)=>{
+      const seeded=ReviewWorkspace.open(path.join(dir,'seeded'),{seed:true});
+      const all=seeded.ensureSeeded();
+      assert.equal(all.filter(p=>p.status==='waiting_for_check').length,4);
+      assert.equal(all.filter(p=>p.status==='todo'&&!p.annotations.length).length,6);
+      assert.deepEqual(ReviewWorkspace.open(path.join(dir,'empty'),{seed:false}).ensureSeeded(),[]);
+    });
+  });
   it('imports PDF bytes, normalizes editions and renders extracted pages when available',()=>fixture(async(dir,ws)=>{
     const buffer=sample(),p=await ws.importPdf({buffer,filename:'Tactile calibration.pdf'});
     assert.equal(p.title,'Tactile calibration');assert.equal(p.pageCount,1);assert.deepEqual(fs.readFileSync(path.join(ws.dir,p.pdfPath)),buffer);
@@ -72,7 +76,7 @@ describe('Paper review workspace',()=>{
     ws.saveAnnotations(id,[manual,a,b]);ws.finalizeReview(id,{engine});ws.finalizeReview(id,{engine});
     assert.equal(ws.get(id).status,'finalized');assert.throws(()=>ws.saveAnnotations(id,[]));
     assert.deepEqual(engine.listProposals().map(p=>p.status),['pending','pending']);assert.deepEqual(store.allNodes(),before);
-  }));
+  },true));
   it('registers exact same-origin routes and completes a review through HTTP handlers',()=>fixture(async(dir)=>{
     const {apply}=await import('../../dsh/host.mjs'),routes=new Map(),tools=new Map();
     const ctx={agents:{list:()=>[]},on(){},inject:(_,f)=>f(ctx),effect:f=>f(),tools:{register:t=>tools.set(t.name,t)},webServer:{register:r=>routes.set(r.path,r)}};
@@ -155,7 +159,7 @@ describe('Paper review workspace',()=>{
       assert.equal(toolRes.annotationCount,2);
       assert.ok(fs.readFileSync(toolOut).subarray(0,5).equals(Buffer.from('%PDF-')));
     }
-    const id=JSON.parse((await call('papers')).data).find(p=>p.status==='todo').id;
+    const id=binImported.id;
     const p=JSON.parse((await call('paper/auto-review',{id})).data);assert.equal(p.status,'waiting_for_check');
     assert.equal((await call('paper/annotations',{id,annotations:p.annotations.map(a=>({...a,status:'accepted'}))})).statusCode,200);
     assert.equal(JSON.parse((await call('paper/finalize',{id})).data).status,'finalized');
@@ -225,6 +229,101 @@ describe('Paper review workspace',()=>{
       const exp=await ws.exportAnnotatedPdf(p.id,{saveToDisk:false});
       assert.ok(!/[\r\n]/.test(exp.filename),'Export filename must never contain newlines');
     }
+  }));
+  it('hardens rotated pages, CropBox origins, password locks, scanned PDFs, A0 posters, hyphenated exports and Chinese bigrams',()=>fixture(async(dir,ws,engine)=>{
+    const pyBin=testPythonBin();
+    const {store}=engine;
+
+    // 1. Rotated 90 deg + non-zero CropBox origin PDF -> coords must stay inside [0, 1] and save cleanly
+    const rotCropPdf=path.join(dir,'rot_crop.pdf');
+    execFileSync(pyBin,['-c',`
+import sys, pymupdf
+doc = pymupdf.open()
+p1 = doc.new_page(width=612, height=792)
+p1.set_rotation(90)
+p1.insert_text((80, 120), "Rotated table baseline calibration and tactile hysteresis evaluation across cycles.")
+p2 = doc.new_page(width=700, height=900)
+p2.set_cropbox(pymupdf.Rect(40, 50, 640, 830))
+p2.insert_text((90, 130), "Cropped origin block with de-hyphenated recal-\\nibration check on real robot.")
+doc.save(sys.argv[1])
+`,rotCropPdf]);
+    const rotPaper=await ws.importPdf({buffer:fs.readFileSync(rotCropPdf),filename:'rot_crop.pdf'});
+    assert.equal(rotPaper.pageCount,2);
+    assert.ok(rotPaper.pages[0].textBlocks.length>=1,'Rotated page must preserve text blocks');
+    assert.ok(rotPaper.pages[1].textBlocks.length>=1,'CropBox page must preserve text blocks');
+    for(const pg of rotPaper.pages){
+      for(const b of pg.textBlocks){
+        assert.ok(b.x>=0&&b.x<=1&&b.y>=0&&b.y<=1,'Coords must be normalized within [0,1]');
+      }
+    }
+    const expSpec={id:'rot-exp',source:'manual',page:2,x:rotPaper.pages[1].textBlocks[0].x,y:rotPaper.pages[1].textBlocks[0].y,excerpt:'recal-\nibration check',text:'Verify hyphenated highlight.',status:'saved'};
+    await ws.runAutoReview(rotPaper.id,{store,engine});
+    ws.saveAnnotations(rotPaper.id,[expSpec]);
+    const expRot=await ws.exportAnnotatedPdf(rotPaper.id,{saveToDisk:false});
+    assert.ok(expRot.buffer.subarray(0,5).equals(Buffer.from('%PDF-')));
+
+    // 2. Password-protected PDF -> reports actionable password error on importPdf & renderPdfPage
+    const lockedPdf=path.join(dir,'locked.pdf');
+    execFileSync(pyBin,['-c',`
+import sys, pymupdf
+doc = pymupdf.open()
+doc.new_page().insert_text((72,72), "Secret")
+doc.save(sys.argv[1], encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="advisor123", owner_pw="owner123")
+`,lockedPdf]);
+    const locked=await ws.importPdf({buffer:fs.readFileSync(lockedPdf),filename:'locked.pdf'});
+    assert.match(String(locked.parseError||''),/password/i);
+
+    // 3. Scanned image-only PDF -> sets textWarning while PNG preview renders cleanly
+    const scanPdf=path.join(dir,'scanned.pdf');
+    execFileSync(pyBin,['-c',`
+import sys, io, pymupdf
+from PIL import Image
+im = Image.new("RGB", (300, 400), (240, 240, 240))
+buf = io.BytesIO(); im.save(buf, format="PNG")
+doc = pymupdf.open()
+p = doc.new_page(width=595, height=842)
+p.insert_image(pymupdf.Rect(50, 50, 540, 790), stream=buf.getvalue())
+doc.save(sys.argv[1])
+`,scanPdf]);
+    const scanned=await ws.importPdf({buffer:fs.readFileSync(scanPdf),filename:'scanned.pdf'});
+    assert.match(String(scanned.textWarning||''),/Scanned/i);
+    const scanPng=await ws.renderPdfPage(scanned.id,1);
+    assert.equal(scanPng.buffer.toString('ascii',1,4),'PNG');
+    const scanRev=await ws.runAutoReview(scanned.id,{store,engine});
+    assert.ok(scanRev.annotations.some(a=>/Scanned/i.test(a.text)));
+
+    // 4. Giant A0 poster -> PNG render clamps longest side <= 2400px (prevents OOM/timeout)
+    const posterPdf=path.join(dir,'poster_a0.pdf');
+    execFileSync(pyBin,['-c',`
+import sys, pymupdf
+doc = pymupdf.open()
+p = doc.new_page(width=2384, height=3370)
+p.insert_text((200, 300), "A0 Poster Title")
+doc.save(sys.argv[1])
+`,posterPdf]);
+    const poster=await ws.importPdf({buffer:fs.readFileSync(posterPdf),filename:'poster_a0.pdf'});
+    const posterPng=await ws.renderPdfPage(poster.id,1,144);
+    const wh=execFileSync(pyBin,['-c','import sys,io,json; from PIL import Image; im=Image.open(io.BytesIO(sys.stdin.buffer.read())); print(json.dumps(im.size))'],{input:posterPng.buffer,encoding:'utf8'});
+    const [pw,ph]=JSON.parse(wh);
+    assert.ok(Math.max(pw,ph)<=2400,`Poster PNG should clamp <=2400px, got ${pw}x${ph}`);
+
+    // 5. Chinese bigram matching + Chinese back-matter exclusion
+    store.putNode({id:'zh_crit',nodeType:'criterion',status:'active',severity:'SHOULD_RAISE',
+      content:'核查触觉传感器标定与重复性滞回误差',triggerCondition:'传感器标定滞回误差'});
+    const zhAll=ws.ensureSeeded();
+    zhAll.push({id:'zh-thesis',title:'中文触觉论文',firstAuthor:'测试',edition:1,status:'todo',pdfPath:null,pageCount:7,pages:[
+      {pageNumber:1,width:595,height:842,title:'',sections:[],textBlocks:[{text:'学位论文封面 传感器标定滞回误差',x:.1,y:.2,w:.8,h:.3}]},
+      ...[2,3,4,5].map(n=>({pageNumber:n,width:595,height:842,title:'',sections:[],textBlocks:[{
+        text:n===4?'第四章详细分析柔性触觉阵列中的传感器标定过程与剪切滞回误差收敛特性，并补充物理对照实验参数。':'第'+n+'章探讨柔性电子皮肤的力学特性与硬件接入流程，并在标准试验台上对比多组输入信号稳定性与时延表现。',
+        x:.1,y:.2,w:.8,h:.3
+      }]})),
+      {pageNumber:6,width:595,height:842,title:'',sections:[],textBlocks:[{text:'参考文献\n[1] 传感器标定与滞回误差综述',x:.1,y:.2,w:.8,h:.3}]},
+      {pageNumber:7,width:595,height:842,title:'',sections:[],textBlocks:[{text:'致 谢\n感谢传感标定与滞回误差实验室的帮助',x:.1,y:.2,w:.8,h:.3}]}
+    ],annotations:[],createdAt:Date.now(),updatedAt:Date.now()});
+    ws.write(zhAll);
+    const zhRev=await ws.runAutoReview('zh-thesis',{store,engine});
+    assert.ok(zhRev.annotations.some(a=>a.page===4&&a.criterionId==='zh_crit'));
+    assert.ok(zhRev.annotations.every(a=>a.page>=2&&a.page<=5));
   }));
   it('setup-advisor CLI supports clean empty init, --no-demo, --list-packs and optional domain packs',()=>{
     const setupBin=path.resolve(__dirname,'../../bin/setup-advisor.mjs');

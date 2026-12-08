@@ -117,7 +117,7 @@ function listPacks({ store, dataDir } = {}) {
       platform: diag.platform,
       arch: diag.arch,
       pythonHint: diag.hint,
-      demoSeedDisabled: Boolean(memDir && fs.existsSync(path.join(memDir, '.no-workspace-seed')))
+      demoSeedDisabled: true
     },
     packs
   };

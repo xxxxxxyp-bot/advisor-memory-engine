@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.2 (2026-12-08)
+
+- **彻底移除默认内置测试论文（空队列开局 + 升级清理）**：
+  - `ReviewWorkspace` 默认 `seed = false`：所有新装导师工作区首次打开即为完全干净的空队列 `[]`，不再默认塞入 10 篇内置测试示例论文
+  - `npm install` (`postinstall`) 与 `setup-advisor.mjs --clear-demo` 会自动清理旧版本遗留的未修改示例论文，100% 保留真实上传的 PDF
+- **全维度 PDF 格式兼容加固（`workspace_pdf.py` + `figure_audit.py` + `review_workspace.js`）**：
+  - 修复 **旋转页面**（90/180/270°）对 `get_text("blocks")` 二次施加 `rotation_matrix` 导致文字块消失的 Bug，以及 **非零原点 `CropBox`/`MediaBox`** 未减原点导致坐标越界保存报 `Invalid annotation` 的 Bug
+  - 增加双栏阅读顺序重排、**加密密码 PDF 显式提示**、导出时清理 Owner 权限锁（`PDF_ENCRYPT_NONE`）、**连字符断词高亮回退**与滑窗匹配
+  - `renderPdfPage` 增加 **最长边 `<= 2400px` 钳位保护**，防止 A0 大海报/超高分图 OOM 或渲染超时；`figure_audit.py` 放宽大图像素熔断并支持中文书签/图注过滤（`摘要/目录/参考文献/致谢`）
+  - 新增 **纯扫描件 / 字体乱码 CMap / Portfolio-XFA** 检测（`textWarning` 黄色提醒栏），并支持 **中文 2-gram 离线分词**
+
 ## 1.3.1 (2026-12-08)
 
 - **跨平台 PDF/Python 环境自动探测、校验与安装自愈（macOS Apple Silicon + Windows 10/11）**：

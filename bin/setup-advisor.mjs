@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const pythonEnv = require('../engine/src/python_env.js');
+const { DEMO_TITLES } = require('../engine/src/review_workspace.js');
 
 const PKG_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PACKS_DIR = join(PKG_ROOT, 'packs');
@@ -32,6 +33,7 @@ function parseArgs(argv) {
     force: false,
     setupPython: false,
     skipSeed: false,
+    clearDemo: false,
     doctor: false,
     postinstall: false
   };
@@ -45,6 +47,7 @@ function parseArgs(argv) {
     else if (a === '--force') opts.force = true;
     else if (a === '--setup-python') opts.setupPython = true;
     else if (a === '--skip-seed') opts.skipSeed = true;
+    else if (a === '--clear-demo') opts.clearDemo = true;
     else if (a === '--doctor') opts.doctor = true;
     else if (a === '--postinstall') opts.postinstall = true;
   }
@@ -130,6 +133,23 @@ function installPack(memoryDir, packId, force) {
   return { mode: 'pack', packId: safeId, memoryDir, backupDir, nodesCount, edgesCount, criteriaCount, proposalsCount };
 }
 
+function clearDemoPapersFromWorkspace(memoryDir) {
+  const wsFile = join(memoryDir, 'workspace', 'papers.json');
+  if (!existsSync(wsFile)) return 0;
+  try {
+    const papers = JSON.parse(readFileSync(wsFile, 'utf8'));
+    if (!Array.isArray(papers)) return 0;
+    const kept = papers.filter((p) => Boolean(p?.pdfPath) || !DEMO_TITLES.includes(p?.title));
+    const removed = papers.length - kept.length;
+    if (removed > 0) {
+      writeFileSync(wsFile, JSON.stringify(kept), 'utf8');
+    }
+    return removed;
+  } catch {
+    return 0;
+  }
+}
+
 function setupPythonVenv() {
   return pythonEnv.setupPythonVenv({ ingestorDir: INGESTOR_DIR });
 }
@@ -143,6 +163,11 @@ function runDoctor() {
 function runPostinstall() {
   if (process.env.ADVISOR_SKIP_POSTINSTALL === '1' || process.env.CI === 'true') {
     return;
+  }
+  const defaultMemDir = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'advisor-memory');
+  const cleared = clearDemoPapersFromWorkspace(defaultMemDir);
+  if (cleared > 0) {
+    console.log(`[advisor-memory-engine] Removed ${cleared} built-in demo paper(s) from workspace (real PDFs preserved)`);
   }
   const diag = pythonEnv.diagnoseEnvironment();
   if (diag.pythonReady) {
@@ -183,6 +208,9 @@ function main() {
     const marker = join(opts.memoryDir, '.no-workspace-seed');
     writeFileSync(marker, '1\n', 'utf8');
     summary.noDemoMarker = marker;
+  }
+  if (opts.clearDemo) {
+    summary.clearedDemoPapers = clearDemoPapersFromWorkspace(opts.memoryDir);
   }
   if (opts.setupPython) {
     summary.python = setupPythonVenv();

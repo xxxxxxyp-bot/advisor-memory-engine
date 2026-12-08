@@ -10,7 +10,7 @@
 
 ```yaml
 project: advisor-memory-engine
-version: 1.3.1
+version: 1.3.2
 repository: https://github.com/xxxxxxyp-bot/advisor-memory-engine
 license: MIT
 runtime:
@@ -215,4 +215,5 @@ When a user says *"install advisor-memory"*, *"configure my review preferences"*
 - **Test artifact hygiene when packing**: Running `npm test` or `python -m unittest` creates temporary files (`engine/.tmp`, `__pycache__`). Delete temporary test artifacts before running `npm pack --cache /tmp/npm-cache` rather than editing source files after verification.
 - **VLM Multimodal Payload Compatibility**: `makeIngestLlmCaller()` in `dsh/host.mjs` tries `{ type: 'image', data, mimeType }` first and falls back to OpenAI-compatible `{ type: 'image_url', image_url: { url: 'data:...' } }` when non-timeout errors occur.
 - **Python Missing in Sandbox / Fresh Machine**: If `advisor_list_packs` reports `python.ready: false` (or PyMuPDF missing), tell the user or pass `setupPython: true` to `advisor_install_pack` instead of silently failing PDF page rendering or export.
-- **Empty Queue Confusion**: If `noDemo: true` was set (or `.no-workspace-seed` exists), `GET /advisor-memory/papers` legitimately starts empty until the advisor drops a PDF onto the Overview upload zone.
+- `GET /advisor-memory/papers`: Default queue starts **completely empty (`[]`)** on fresh installs (`ReviewWorkspace` defaults `seed: false`; built-in demo manuscripts are no longer pre-populated).
+- `workspace_pdf.py` + `review_workspace.js`: Handles rotated pages (90/180/270°), non-zero `CropBox` origins, 2-column reading order, password-protected PDF errors, scanned/garbled CMap warnings (`textWarning`), giant A0 poster PNG pixel clamping (`<= 2400px`), hyphenated word-break highlight fallback, owner-permission unlock on export, Chinese headings, and Chinese bigram matching.

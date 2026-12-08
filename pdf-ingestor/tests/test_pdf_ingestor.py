@@ -322,9 +322,12 @@ class PdfIngestorTests(unittest.TestCase):
                         fontsize=10,
                     )
             doc.set_toc([
-                [1, "Method One", 1],
+                [1, "摘要", 1],
+                [1, "Method One", 2],
                 [1, "Method Two", 5],
-                [1, "Brief Preliminary Extension", 9],
+                [1, "Brief Preliminary Extension", 8],
+                [1, "参考文献", 9],
+                [1, "致谢", 9],
             ])
             doc.save(str(pdf_path))
             doc.close()
@@ -337,6 +340,7 @@ class PdfIngestorTests(unittest.TestCase):
             self.assertEqual(rep["duplicate_figures"][0]["match_type"], "exact")
             self.assertEqual(len(rep["chapter_balance"]["thin_chapters"]), 1)
             self.assertEqual(rep["chapter_balance"]["thin_chapters"][0]["title"], "Brief Preliminary Extension")
+            self.assertEqual([c["title"] for c in rep["chapter_balance"]["main_chapters"]], ["Method One", "Method Two", "Brief Preliminary Extension"])
             self.assertGreaterEqual(len(rep["dense_figure_candidates"]), 1)
 
 
