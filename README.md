@@ -3,7 +3,7 @@
 **面向 DeepSeek Harness (DSH) 与科研团队的可演化审稿记忆引擎与桌面工作区。**  
 核心仓库**零预置私人数据、零 npm 运行时依赖**；安装配置、领域包与锚点筛选、历史批注文件自动发现与导入，**全部可以在 DSH 对话中直接交给 Agent 端到端完成**。
 
-> **[English README](README.en.md)** · **[Agent 对话式配置剧本](AGENT_INSTALL.md)** · **[可选领域包目录](packs/README.md)** · **[Mac 批注导入器文档](pdf-ingestor/README.md)**
+> **[AI Agent 专用架构与操作手册 OnlyForAI.md](OnlyForAI.md)** · **[English README](README.en.md)** · **[Agent 对话式配置剧本](AGENT_INSTALL.md)** · **[可选领域包目录](packs/README.md)** · **[Mac 批注导入器文档](pdf-ingestor/README.md)**
 
 ---
 

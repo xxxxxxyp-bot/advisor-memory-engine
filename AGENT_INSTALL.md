@@ -1,5 +1,7 @@
 # Agent Installation & Conversational Setup Playbook (`AGENT_INSTALL.md`)
 
+> **Machine-Readable Architecture & Operations Dossier**: Read **[`OnlyForAI.md`](OnlyForAI.md)** first for full agent provenance, invariants, and all tool/HTTP specs.
+
 Everything after linking the plugin into DSH is designed to be **executed interactively in DSH chat by the Agent** via native plugin tools — no manual CLI commands required for the advisor.
 
 ---
