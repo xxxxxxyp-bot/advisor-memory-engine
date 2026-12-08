@@ -27,11 +27,11 @@
 
 只需两步（仓库接入后，后续**全部配置都在 DSH 对话框里完成**）：
 
-1. 在本地终端把插件接入 DSH（或在 DSH 对话中让当前助手帮你执行一次克隆接入）：
+1. 在本地终端把插件接入 DSH（`npm install` 会自动检测并配置跨平台 macOS Apple Silicon / Windows 10+ 的 Python + PyMuPDF PDF 解析环境，也可随时用 `npm run doctor` 自检）：
    ```bash
    git clone https://github.com/xxxxxxyp-bot/advisor-memory-engine.git
    cd advisor-memory-engine
-   npm run install:integration
+   npm install && npm run install:integration
    ```
 2. 重载 DSH 后，直接在 DSH 对话框对 Agent 说：
    > “查一下你现在有哪些可选的审稿领域包和锚点；我是做 `[方向]` 的，只保留不加载示例论文的配置，帮我选好需要的锚点并准备环境；然后帮我扫描 `[历史审稿文件夹路径]` 里的历史批注文件并自动导入成候选规则。”

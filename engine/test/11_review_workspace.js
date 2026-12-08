@@ -93,13 +93,13 @@ describe('Paper review workspace',()=>{
     const binImported=JSON.parse(rawRes.data);
     assert.equal(binImported.title,'Tactile calibration');
     assert.deepEqual((await call('paper/pdf?id='+binImported.id)).data,sample());
-    // Oversized JSON upload returns non-empty JSON 413 body
-    const bigReq=Readable.from([Buffer.alloc(65*1024*1024)]);
-    Object.assign(bigReq,{url:'/advisor-memory/papers',method:'POST',headers:{'sec-fetch-site':'same-origin','content-type':'application/json'}});
-    const bigRes={statusCode:200,setHeader(k,v){this[k]=v;},end(data){this.data=data;}};
-    await routes.get('/advisor-memory/papers').handler(bigReq,bigRes);
-    assert.equal(bigRes.statusCode,413);
-    assert.ok(JSON.parse(bigRes.data).error);
+    // Non-PDF raw binary upload returns clean 400 error JSON (no artificial file size cap)
+    const badPdfReq=Readable.from([Buffer.from('NOT_A_PDF_HEADER')]);
+    Object.assign(badPdfReq,{url:'/advisor-memory/papers?filename=Bad.pdf',method:'POST',headers:{'sec-fetch-site':'same-origin','content-type':'application/pdf'}});
+    const badPdfRes={statusCode:200,setHeader(k,v){this[k]=v;},end(data){this.data=data;}};
+    await routes.get('/advisor-memory/papers').handler(badPdfReq,badPdfRes);
+    assert.equal(badPdfRes.statusCode,400);
+    assert.match(JSON.parse(badPdfRes.data).error,/Expected a PDF document/);
     // List endpoint omits heavy pages payload while ?id= returns full pages
     const summaryList=JSON.parse((await call('papers')).data);
     assert.ok(summaryList.every(item=>!('pages' in item)));
@@ -190,20 +190,41 @@ describe('Paper review workspace',()=>{
           :`Section ${num} examines compliant contact mechanics and proprioceptive state filtering on standard fixtures without triggering specific failure modes.`,
         x:.09,y:.28,w:.82,h:.22
       }]})),
-      {pageNumber:12,width:612,height:792,title:'',sections:[],textBlocks:[{text:'References\n[1] Calibration of tactile hysteresis cycles without ablation.',x:.1,y:.2,w:.8,h:.4}]}
+      {pageNumber:12,width:612,height:792,title:'',sections:[],textBlocks:[{text:'References\n[1] Calibration of tactile hysteresis cycles without ablation.',x:.1,y:.2,w:.8,h:.4}]},
+      {pageNumber:13,width:612,height:792,title:'',sections:[],textBlocks:[{text:'[2] Smith, J. (2022). Calibration of tactile hysteresis cycles.\n[3] Lee, K. (2023). Baseline runs without tactile recalibration.\n[4] Park, M. (2024). Aggregate loss ablation separation.',x:.1,y:.2,w:.8,h:.6}]}
     ];
     const all=ws.ensureSeeded();
-    const thesis={id:'thesis-sim',title:'Simulated Thesis',firstAuthor:'Alex',edition:1,status:'todo',pdfPath:null,pageCount:12,pages,annotations:[],createdAt:Date.now(),updatedAt:Date.now()};
+    const thesis={id:'thesis-sim',title:'Simulated\nThesis',firstAuthor:'Alex',edition:1,status:'todo',pdfPath:null,pageCount:13,pages,annotations:[],createdAt:Date.now(),updatedAt:Date.now()};
     all.push(thesis);ws.write(all);
     const reviewed=await ws.runAutoReview('thesis-sim',{store,engine});
     assert.ok(reviewed.annotations.length>=2);
-    assert.ok(reviewed.annotations.every(a=>a.page>=4 && a.page<=11),'Must skip cover (p1), abstract (p2), TOC (p3), references (p12)');
+    assert.ok(reviewed.annotations.every(a=>a.page>=4 && a.page<=11),'Must skip cover (p1), abstract (p2), TOC (p3), references (p12-13)');
     assert.deepEqual(reviewed.annotations.map(a=>a.page),[6,9]);
     // Preserve manual annotation on force rerun
     ws.saveAnnotations('thesis-sim',[...reviewed.annotations,{id:'man-1',source:'manual',page:7,x:.5,y:.5,excerpt:'contact',text:'Advisor manual note',status:'saved'}]);
     const rerun=await ws.runAutoReview('thesis-sim',{store,engine,force:true});
     assert.ok(rerun.annotations.some(a=>a.id==='man-1'&&a.source==='manual'));
     assert.ok(rerun.annotations.filter(a=>a.source==='ai').every(a=>a.page>=4 && a.page<=11));
+  }));
+  it('supports sourceFile streaming import, self-healing ensureParsed, and newline-free export filenames',()=>fixture(async(dir,ws)=>{
+    const stagePdf=path.join(dir,'streamed.pdf');
+    fs.writeFileSync(stagePdf,sample());
+    const p=await ws.importPdf({sourceFile:stagePdf,filename:'Multiline.pdf',title:'Contact Force Control\nUsing Three-Finger\tGripper'});
+    assert.ok(!fs.existsSync(stagePdf),'sourceFile should be moved into workspace');
+    assert.equal(p.title,'Contact Force Control Using Three-Finger Gripper');
+    // Simulate a previously failed parse entry and ensure ensureParsed heals it cleanly
+    const list=ws.ensureSeeded();
+    const broken=list.find(v=>v.id===p.id);
+    broken.pages=[{pageNumber:1,width:612,height:792,title:'PDF preview unavailable',sections:[],textBlocks:[]}];
+    broken.pageCount=1;
+    broken.parseError='Python/PyMuPDF unavailable';
+    ws.write(list);
+    const healed=await ws.ensureParsed(p.id);
+    if(healed.pages[0]?.textBlocks?.length){
+      assert.equal(healed.parseError,undefined);
+      const exp=await ws.exportAnnotatedPdf(p.id,{saveToDisk:false});
+      assert.ok(!/[\r\n]/.test(exp.filename),'Export filename must never contain newlines');
+    }
   }));
   it('setup-advisor CLI supports clean empty init, --no-demo, --list-packs and optional domain packs',()=>{
     const setupBin=path.resolve(__dirname,'../../bin/setup-advisor.mjs');

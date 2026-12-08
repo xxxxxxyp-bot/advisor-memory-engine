@@ -1,6 +1,6 @@
 {
   "name": "advisor-memory-engine",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Advisor-Memory-Engine · 学术审稿与导师人格记忆",
   "keywords": [
     "dsh",
@@ -43,6 +43,8 @@
     "uninstall": "node installer/install.mjs --uninstall",
     "test": "node engine/test/run.js",
     "setup:advisor": "node bin/setup-advisor.mjs",
+    "doctor": "node bin/setup-advisor.mjs --doctor",
+    "postinstall": "node bin/setup-advisor.mjs --postinstall",
     "graph": "node engine/tools/export_graph.js",
     "viewer": "node bin/viewer-server.mjs"
   },

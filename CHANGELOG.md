@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.1 (2026-12-08)
+
+- **跨平台 PDF/Python 环境自动探测、校验与安装自愈（macOS Apple Silicon + Windows 10/11）**：
+  - 新增 `engine/src/python_env.js`：显式扩展 macOS Homebrew（`/opt/homebrew/bin`）与 Windows 10/11 标准 Python / `uv` / Conda `PATH`，强制注入 `PYTHONUTF8=1`，真实探测 `import pymupdf` 与 `import PIL`（过滤 Windows Store 假桩与缺少依赖的半成品 `.venv`，避免误报 `pythonReady: true`）；支持持久目录 `~/.dsh/advisor-memory/.venv`
+  - 新增 `npm run doctor`（`setup-advisor.mjs --doctor`）与 `npm install` 时自动执行的 `postinstall` 依赖自检与 `.venv` 配置；`dsh/host.mjs` 启动时未就绪会打印明确 OS 修复建议
+- **移除上传体积限制 & 流式导入**：
+  - 移除 `MAX_PDF_BYTES`（256 MB）与 `MAX_JSON_BYTES`（64 MB）硬限制；`POST /advisor-memory/papers` 对二进制 `application/pdf` 采用流式落盘（`sourceFile`），支持超大 PDF 导入而无内存膨胀
+- **PDF 解析自愈、前端报错透传与 `test1208.pdf` 实测缺陷修复**：
+  - `ReviewWorkspace.ensureParsed(id)` 在点击论文或渲染页面时自动重解析此前失败的 `PDF preview unavailable` 论文；`viewer/pdf-review.js` 与 `viewer/app.js` 展示真实后端报错并提供 `Retry Render` 按钮
+  - 修复双行无元数据 PDF 标题换行符污染 `firstAuthor` 与导出文件名的问题；增强参考文献续页（`[n] Author... (YYYY)`）识别以避免正文审阅误挂到参考文献页
+  - 新增 Windows 10+ `open` / `explorer /select` 导出定位支持
+
 ## 1.2.1 (2026-11-03)
 
 - **修复 viewer 首屏空白**：`boot()` 原以 IIFE 在脚本中段立即执行，同步走到的

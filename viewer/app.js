@@ -42,7 +42,8 @@ upload.onchange=async()=>{
       body:file
     });
     const p=await readJson(res);
-    notice.hidden=true;
+    if(p.parseError) message('PDF imported, but page parsing failed: '+p.parseError,0);
+    else notice.hidden=true;
     location.hash=p.id;
   }finally{upload.value='';}
 };

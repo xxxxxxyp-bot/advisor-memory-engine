@@ -7,13 +7,9 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFile } = require('node:child_process');
-const { promisify } = require('node:util');
-const pdfIngest = require('./pdf_ingest');
-
-const execFileAsync = promisify(execFile);
+const pythonEnv = require('./python_env');
 const PACKS_DIR = path.resolve(__dirname, '../../packs');
-const SETUP_BIN = path.resolve(__dirname, '../../bin/setup-advisor.mjs');
+const INGESTOR_DIR = path.resolve(__dirname, '../../pdf-ingestor');
 
 function readJsonl(file) {
   if (!fs.existsSync(file)) return [];
@@ -42,12 +38,8 @@ function readPackData(packId) {
   return { dir, packMeta, nodes, edges };
 }
 
-function detectPythonPath() {
-  try {
-    return pdfIngest.findIngestorPython();
-  } catch {
-    return null;
-  }
+function detectPythonStatus() {
+  return pythonEnv.diagnoseEnvironment();
 }
 
 function backupMemoryFiles(dir) {
@@ -109,7 +101,7 @@ function listPacks({ store, dataDir } = {}) {
   });
 
   const memDir = store?.dir || dataDir || '';
-  const pythonPath = detectPythonPath();
+  const diag = detectPythonStatus();
   const nodeCounts = store ? store.countByType() : {};
   return {
     currentStatus: {
@@ -118,8 +110,13 @@ function listPacks({ store, dataDir } = {}) {
       totalNodes: store ? store.allNodes().length : 0,
       totalEdges: store ? store.allEdges().length : 0,
       pendingProposals: store ? Array.from(store.proposals.values()).filter(p => p.status === 'pending').length : 0,
-      pythonReady: Boolean(pythonPath),
-      pythonPath,
+      pythonReady: diag.pythonReady,
+      pythonPath: diag.pythonPath,
+      pythonVersion: diag.pythonVersion,
+      pymupdfVersion: diag.pymupdfVersion,
+      platform: diag.platform,
+      arch: diag.arch,
+      pythonHint: diag.hint,
       demoSeedDisabled: Boolean(memDir && fs.existsSync(path.join(memDir, '.no-workspace-seed')))
     },
     packs
@@ -245,11 +242,12 @@ async function installPack({
     clearedDemoCount = clearBuiltInDemoPapers(store.dir);
   }
 
-  let pythonPath = detectPythonPath();
+  let diag = detectPythonStatus();
   let pythonSetupRan = false;
-  if (setupPython && !pythonPath) {
-    await execFileAsync(process.execPath, [SETUP_BIN, '--skip-seed', '--setup-python'], { timeout: 240000 });
-    pythonPath = detectPythonPath();
+  let pythonSetupDetail = null;
+  if (setupPython && !diag.pythonReady) {
+    pythonSetupDetail = pythonEnv.setupPythonVenv({ ingestorDir: INGESTOR_DIR, quiet: true });
+    diag = detectPythonStatus();
     pythonSetupRan = true;
   }
 
@@ -266,8 +264,12 @@ async function installPack({
     noDemo: Boolean(noDemo),
     clearedDemoPapers: clearedDemoCount,
     pythonSetupRan,
-    pythonReady: Boolean(pythonPath),
-    pythonPath
+    pythonSetupDetail,
+    pythonReady: diag.pythonReady,
+    pythonPath: diag.pythonPath,
+    pythonVersion: diag.pythonVersion,
+    pymupdfVersion: diag.pymupdfVersion,
+    pythonHint: diag.hint
   };
 }
 

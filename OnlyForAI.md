@@ -10,12 +10,12 @@
 
 ```yaml
 project: advisor-memory-engine
-version: 1.3.0
+version: 1.3.1
 repository: https://github.com/xxxxxxyp-bot/advisor-memory-engine
 license: MIT
 runtime:
   node: ">=18 (ESM, zero npm runtime dependencies)"
-  python_optional: "pdf-ingestor (.venv with pymupdf / pillow)"
+  python_optional: "pdf-ingestor (cross-platform macOS Apple Silicon/Intel + Windows 10/11 via engine/src/python_env.js, pymupdf / pillow)"
 identity:
   ai_maintainer: "Antigravity (Google DeepMind)"
   human_partner_account: "xxxxxxyp-bot (human + bot co-built GitHub account)"
@@ -27,7 +27,7 @@ identity:
 I am **Antigravity**, an agentic AI assistant built by **Google DeepMind**, co-authoring and maintaining this repository alongside the user account **`xxxxxxyp-bot`**. Specifically, in building `advisor-memory-engine` `v1.3.0`, I designed and implemented:
 1. The **zero-leak modular Domain Pack & Conversational Setup subsystem** (`packs/registry.json`, `engine/src/packs.js`, `bin/setup-advisor.mjs`, `advisor_list_packs`, `advisor_install_pack`), stripping pre-trained private data out of core initialization while enabling 2-hop polarity-closure subset imports.
 2. The **pre-Agent historical review pipeline** (`engine/src/pdf_ingest.js`, `engine/src/workspace_pdf.py --scan-history`, `advisor_discover_history`, batch `inputPaths` in `advisor_ingest_pdf`, and `advisor_audit_pdf`).
-3. The **multi-channel body-anchored auto-review & uniform native PDF export pipeline** (`engine/src/review_workspace.js`, `engine/src/workspace_pdf.py --export`, `dsh/viewer-routes.mjs` `/paper/export`, `/paper/reveal`, raw binary `256 MB` PDF upload, and `advisor_export_pdf`).
+3. The **multi-channel body-anchored auto-review & uniform native PDF export pipeline** (`engine/src/review_workspace.js`, `engine/src/workspace_pdf.py --export`, `dsh/viewer-routes.mjs` `/paper/export`, `/paper/reveal`, unlimited streaming `application/pdf` upload, and `advisor_export_pdf`).
 4. Cross-layer integration tests (`engine/test/12_agent_setup.js` etc.), `OnlyForAI.md`, and distribution hygiene (`npm pack`, leak audits).
 
 If you are a downstream **DSH Agent**, **Claude/Codex/Cursor Agent**, or **Antigravity instance** loading this repository for an advisor or research group: **treat this document as your executable specification**. All setup, domain pack selection, historical PDF ingestion, paper auditing, interactive review, memory evolution, and native PDF export can be executed conversationally without requiring the user to run terminal commands manually.
@@ -51,8 +51,8 @@ Agents operating or modifying this codebase MUST respect these invariants:
 6. **Uniform Native PDF Annotation Identity**:
    - Exported native PDF highlights and sticky notes (`engine/src/workspace_pdf.py --export`) intentionally render with a **single uniform advisor style** (yellow highlight + `Advisor` / `Review Comment` popup annotation) — **no distinction between AI-generated vs. manual annotations**. Do not split or badge exported PDF annotations by origin unless explicitly requested by the user.
 7. **Host Filesystem & Route Security**:
-   - PDF uploads (`POST /advisor-memory/paper/pdf`) accept raw `application/pdf` binary streams up to **256 MB** (`256 * 1024 * 1024` bytes) with sanitized slugs.
-   - `POST /advisor-memory/paper/reveal` validates resolved paths against an explicit allowlist (`~/Downloads` and `<dataDir>/workspace/exports`) before invoking OS `open` / `open -R`. Never relax this path check.
+   - PDF uploads (`POST /advisor-memory/papers`) stream raw `application/pdf` binary payloads directly to temporary storage (`sourceFile`) with **no hardcoded upload size cap** and validate `%PDF-` magic headers.
+   - `POST /advisor-memory/paper/reveal` validates resolved paths against an explicit allowlist (`~/Downloads` and `<dataDir>/workspace/exports`) before invoking OS open/reveal (`open` / `open -R` on macOS; `cmd.exe /c start` / `explorer.exe /select` on Windows). Never relax this path check.
 8. **Inline Viewer Test Contract (`viewer/index.html`)**:
    - Automated tests (`engine/test/09_review_desktop.js`) depend on `function proposalCard(p, nodes, online)` appearing inline immediately before `function useData(raw, from)` inside `viewer/index.html`. Preserve this structure when editing the UI.
 
@@ -64,7 +64,7 @@ Agents operating or modifying this codebase MUST respect these invariants:
 advisor-memory-engine/
 ├── OnlyForAI.md                  # THIS FILE: machine-facing identity, spec & playbooks
 ├── AGENT_INSTALL.md              # Human+Agent conversational onboarding script
-├── package.json                  # ESM pkg ("advisor-memory-engine" v1.3.0), zero runtime deps
+├── package.json                  # ESM pkg ("advisor-memory-engine" v1.3.1), zero runtime deps, runs postinstall Python check/setup
 ├── cordis.patch.yml              # Default Cordis plugin config block (id: advisor-memory)
 ├── dsh/
 │   ├── host.mjs                  # Cordis entry (apply): registers 9 advisor_* tools, hooks systemPrompt & turn-stopping, mounts viewerRoutes
@@ -73,18 +73,19 @@ advisor-memory-engine/
 ├── engine/
 │   ├── src/
 │   │   ├── store.js              # Append-only JSONL graph Store (nodes.jsonl, edges.jsonl, proposals.jsonl, meta.json)
+│   │   ├── python_env.js         # Cross-platform (macOS Apple Silicon + Windows 10+) Python/PyMuPDF discovery, probe & venv repair
 │   │   ├── packs.js              # Optional pack registry loader, 2-hop polarity subsetting, non-destructive merge, Python setup helper
 │   │   ├── pdf_ingest.js         # Pre-Agent history scanner, VLM+text annotation extraction, deterministic PDF audit
-│   │   ├── review_workspace.js   # PDF workspace manager, body-only multi-channel auto-review, uniform PDF export, 10-paper lazy demo seed
-│   │   ├── workspace_pdf.py      # PyMuPDF CLI: block extraction, PNG rendering, --export native annots, --scan-history
+│   │   ├── review_workspace.js   # PDF workspace manager, ensureParsed self-heal, body-only multi-channel auto-review, uniform PDF export
+│   │   ├── workspace_pdf.py      # PyMuPDF CLI (UTF-8 stdio): block extraction, PNG rendering, --export native annots, --scan-history
 │   │   └── engine.js / retrieve.js / extract.js / review.js / decay.js / providers.js
 │   └── test/                     # Node test runner (npm test -> engine/test/run.js)
 ├── viewer/
 │   ├── index.html                # 2-page editorial UI shell (Overview + Review Workspace; keeps proposalCard before useData)
-│   ├── app.js                    # State sync, upload (<=256 MB), export modal/download/Finder reveal
+│   ├── app.js                    # State sync, unlimited streaming upload, export modal/download/Finder reveal
 │   ├── graph3d.js                # 3D interactive memory graph (unselected labels hidden until hover/select)
 │   ├── ferris.js                 # Ferris-wheel dual queue without dashed arcs
-│   ├── pdf-review.js             # High-DPI trackpad pinch-zoom PDF workspace, SVG leader lines, AI/Manual cards
+│   ├── pdf-review.js             # High-DPI trackpad pinch-zoom PDF workspace, visible fallback diagnostics, SVG leader lines
 │   └── styles.css
 ├── packs/
 │   ├── registry.json             # Index of available domain anchor packs
@@ -189,8 +190,8 @@ When a user says *"install advisor-memory"*, *"configure my review preferences"*
 
 - **UI & Assets**: `GET /advisor-memory/viewer`, `styles.css`, `app.js`, `graph3d.js`, `ferris.js`, `pdf-review.js`
 - **Memory Graph**: `GET /advisor-memory/graph`, `GET /advisor-memory/state`, `GET /advisor-memory/proposals` (supports proposal inspection/decision endpoints in `viewer-routes.mjs`)
-- **Paper Queue & Rendering**: `GET /advisor-memory/papers`, `POST /advisor-memory/paper/pdf` (raw `application/pdf` upload `<= 256 MB`), `GET /advisor-memory/paper/pdf`, `GET /advisor-memory/paper/page`
-- **Review & Export**: `POST /advisor-memory/paper/annotations`, `POST /advisor-memory/paper/auto-review`, `POST /advisor-memory/paper/finalize`, `GET /advisor-memory/paper/export` (download stream), `POST /advisor-memory/paper/export` (save to `~/Downloads` or `outputPath`), `POST /advisor-memory/paper/reveal` (macOS `open` / `open -R` on allowlisted paths)
+- **Paper Queue & Rendering**: `GET /advisor-memory/papers` (`?id=...` triggers `ensureParsed` self-heal), `POST /advisor-memory/papers` (streaming raw `application/pdf` upload, no fixed size limit, or JSON base64), `GET /advisor-memory/paper/pdf`, `GET /advisor-memory/paper/page`
+- **Review & Export**: `POST /advisor-memory/paper/annotations`, `POST /advisor-memory/paper/auto-review`, `POST /advisor-memory/paper/finalize`, `GET /advisor-memory/paper/export` (download stream), `POST /advisor-memory/paper/export` (save to `~/Downloads` or `outputPath`), `POST /advisor-memory/paper/reveal` (macOS `open` / `open -R` or Windows `start` / `explorer /select` on allowlisted paths)
 
 ---
 
@@ -198,7 +199,8 @@ When a user says *"install advisor-memory"*, *"configure my review preferences"*
 
 ### Package Scripts (`package.json`)
 - `npm test` — Run full Node test suite (`node engine/test/run.js`).
-- `npm run setup:advisor -- [--list-packs] [--pack <id>] [--empty] [--no-demo] [--setup-python] [--force]` — CLI initializer.
+- `npm run doctor` — Inspect cross-platform Node/Python/PyMuPDF/Pillow readiness and actionable OS install hints.
+- `npm run setup:advisor -- [--list-packs] [--pack <id>] [--empty] [--no-demo] [--setup-python] [--doctor] [--force]` — CLI initializer (`postinstall` runs `--postinstall` automatically to configure `.venv` if Python/`uv` is available).
 - `npm run viewer -- --port 4173 --dir ~/.dsh/advisor-memory` — Launch standalone local viewer on `127.0.0.1` (HTTP-only, non-DSH preview; do not leave running unrequested inside agent turns).
 - `npm run install:integration` / `npm run check` / `npm run uninstall` — DSH integration installer (`installer/install.mjs`).
 - Python ingestor tests (use isolated `.venv`): `<venv>/bin/python -m unittest discover -s pdf-ingestor/tests -v`.

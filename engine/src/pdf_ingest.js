@@ -12,6 +12,7 @@ const { promisify } = require('util');
 
 const { looseParse } = require('./extract');
 const retrieval = require('./retrieve');
+const pythonEnv = require('./python_env');
 
 const execFileAsync = promisify(execFile);
 
@@ -26,21 +27,9 @@ function normWs(text) {
 }
 
 function findIngestorPython(explicitPath) {
-  const candidates = [
-    explicitPath,
-    process.env.ADVISOR_PDF_INGEST_PYTHON,
-    path.resolve(__dirname, '../../pdf-ingestor/.venv/bin/python'),
-    path.resolve(__dirname, '../../pdf-ingestor/.venv/bin/python3'),
-    path.resolve(__dirname, '../../../pdf-ingestor/.venv/bin/python'),
-    path.resolve(__dirname, '../../../pdf-ingestor/.venv/bin/python3')
-  ].filter(Boolean);
-
-  for (const p of candidates) {
-    try {
-      if (fs.existsSync(p)) return p;
-    } catch (_) { /* ignore */ }
-  }
-  throw new Error('未找到 pdf-ingestor 虚拟环境 Python，请先运行 npm run setup:advisor -- --setup-python');
+  const found = pythonEnv.findWorkingPython(explicitPath);
+  if (found) return found.executable;
+  throw new Error(`未找到可用的 pdf-ingestor Python 环境（需包含 pymupdf 与 pillow）。\n${pythonEnv.buildInstallHint()}`);
 }
 
 async function discoverHistoricalFiles(rootPath, opts = {}) {
@@ -55,7 +44,9 @@ async function discoverHistoricalFiles(rootPath, opts = {}) {
   const maxFiles = Number.isInteger(opts.maxFiles) && opts.maxFiles > 0 ? opts.maxFiles : 80;
   const script = path.resolve(__dirname, 'workspace_pdf.py');
   const { stdout } = await execFileAsync(pyBin, [script, '--scan-history', resolvedRoot, String(maxFiles)], {
-    maxBuffer: 8 * 1024 * 1024,
+    env: pythonEnv.extendedEnv(),
+    windowsHide: true,
+    maxBuffer: 16 * 1024 * 1024,
     timeout: opts.timeoutMs || 120000
   });
   return JSON.parse(stdout);
@@ -113,7 +104,7 @@ async function extractAnnotatedPdfs(inputPath, opts = {}) {
   args.push('--max-crops-per-doc', String(maxCrops));
 
   const env = {
-    ...process.env,
+    ...pythonEnv.extendedEnv(),
     PYTHONPATH: [
       path.resolve(__dirname, '../../pdf-ingestor'),
       path.resolve(__dirname, '../../../pdf-ingestor'),
@@ -122,7 +113,7 @@ async function extractAnnotatedPdfs(inputPath, opts = {}) {
   };
 
   try {
-    await execFileAsync(pyBin, args, { env, maxBuffer: 16 * 1024 * 1024, timeout: opts.extractTimeoutMs || 180000 });
+    await execFileAsync(pyBin, args, { env, windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: opts.extractTimeoutMs || 180000 });
     const bundlePath = path.join(outDir, 'extracted_bundle.json');
     const bundle = JSON.parse(fs.readFileSync(bundlePath, 'utf8'));
     return {
@@ -459,14 +450,14 @@ async function auditPdf(inputPath, opts = {}) {
     args.push('--near-dup-hamming', String(opts.nearDupHamming));
   }
   const env = {
-    ...process.env,
+    ...pythonEnv.extendedEnv(),
     PYTHONPATH: [
       path.resolve(__dirname, '../../pdf-ingestor'),
       path.resolve(__dirname, '../../../pdf-ingestor'),
       process.env.PYTHONPATH || ''
     ].filter(Boolean).join(path.delimiter)
   };
-  const { stdout } = await execFileAsync(pyBin, args, { env, maxBuffer: 8 * 1024 * 1024, timeout: opts.timeoutMs || 120000 });
+  const { stdout } = await execFileAsync(pyBin, args, { env, windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: opts.timeoutMs || 120000 });
   return JSON.parse(stdout);
 }
 

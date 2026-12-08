@@ -6,6 +6,7 @@ const {randomUUID} = require('node:crypto');
 const exec = require('node:util').promisify(require('node:child_process').execFile);
 const retrieval = require('./retrieve');
 const pdfIngest = require('./pdf_ingest');
+const pythonEnv = require('./python_env');
 const flow = (a,b) => a.page-b.page || a.y-b.y;
 const titles = ['Learning Contact-Rich Manipulation from Touch','Calibrating Soft Tactile Arrays','Vision–Language Policies for Assembly','Tracking Slip in Compliant Grippers','Cross-Modal Alignment for Robot Hands','Estimating Friction from Contact Images','Dexterous Transfer with Sparse Feedback','Grounding Language in Contact Events','Robust Pose Tracking Under Occlusion','Evaluating Generalization in Robotic Insertion'];
 const authors = ['Mira Lin','Alex Park','Sam Rivera','Nora Evans','Robin Chen','Sasha Roy','Ari Reed','Jo Ellis','Kai Singh','Lee Moore'];
@@ -33,9 +34,16 @@ function demo(title,i) {
   return {id:randomUUID(),title,firstAuthor:authors[i],edition:1+i%3,status:i<4?'waiting_for_check':'todo',pdfPath:null,pageCount:2,pages,annotations:i<4?[annotation(1,pages[0].textBlocks[1],'Specify the synchronization tolerance for the two sensor streams.'),annotation(2,pages[1].textBlocks[0],'Report trial counts and uncertainty for each level of '+factor+'.')]:[],createdAt:Date.now(),updatedAt:Date.now()};
 }
 async function python(args) {
-  let pyBin='python3';
-  try { pyBin=pdfIngest.findIngestorPython(); } catch {}
-  return exec(pyBin,[path.join(__dirname,'workspace_pdf.py'),...args],{timeout:180000,maxBuffer:64*1024*1024});
+  const found = pythonEnv.findWorkingPython();
+  if (!found) {
+    throw Error(`Python/PyMuPDF unavailable: ${pythonEnv.buildInstallHint()}`);
+  }
+  return exec(found.executable, [path.join(__dirname, 'workspace_pdf.py'), ...args], {
+    env: pythonEnv.extendedEnv(),
+    windowsHide: true,
+    timeout: 180000,
+    maxBuffer: 128 * 1024 * 1024
+  });
 }
 const STOP_WORDS = new Set([
   'with','that','this','from','have','when','must','check','should','report','paper','their','each','than',
@@ -65,10 +73,14 @@ function pinX(block) {
 
 function isFrontOrBackPage(page) {
   const text = (page.textBlocks || []).map(b => b.text || '').join('\n');
-  const firstLines = text.split('\n').slice(0, 6).join('\n');
+  const lines = text.split(/\r?\n/);
+  const firstLines = lines.slice(0, 6).join('\n');
   if (FRONT_BACK_HEADING_RE.test(firstLines)) return true;
-  const leaderLines = text.split('\n').filter(l => TOC_LEADER_RE.test(l)).length;
-  return leaderLines >= 2;
+  const leaderLines = lines.filter(l => TOC_LEADER_RE.test(l)).length;
+  if (leaderLines >= 2) return true;
+  const numberedRefs = lines.filter(l => /^\s*\[\d{1,3}\]\s+\S/.test(l)).length;
+  const yearParenHits = (text.match(/\(\d{4}[a-z]?\)/g) || []).length;
+  return numberedRefs >= 3 || (numberedRefs >= 2 && yearParenHits >= 3);
 }
 
 function selectBodyCandidates(pages, audit) {
@@ -230,6 +242,47 @@ async function llmAnnotations(paper, candidates, cards, callLlm) {
     return [];
   }
 }
+function cleanOneLine(s) {
+  return String(s || '').replace(/[\r\n\t\s]+/g, ' ').trim();
+}
+function inferMetadataFields(pages, metadata, filename, explicitTitle, explicitAuthor) {
+  const blocks = (pages?.[0]?.textBlocks || []).map(b => cleanOneLine(b.text)).filter(Boolean);
+  let title = cleanOneLine(explicitTitle || metadata?.title);
+  let consumed = 0;
+  if (!title && blocks.length) {
+    title = blocks[0];
+    consumed = 1;
+    if (blocks[1] && blocks[1].length <= 28 && !/[,;@]|^\s*abstract\b/i.test(blocks[1]) && !/\d{2,}/.test(blocks[1])) {
+      title = `${title} ${blocks[1]}`.trim();
+      consumed = 2;
+    }
+  }
+  if (!title) title = cleanOneLine(path.basename(filename || 'Manuscript.pdf', '.pdf')) || 'Manuscript';
+
+  let author = cleanOneLine(explicitAuthor || metadata?.author);
+  if (!author) {
+    for (let i = consumed; i < Math.min(blocks.length, consumed + 4); i++) {
+      const cand = blocks[i];
+      if (!cand || /^abstract\b/i.test(cand) || cand.length > 160) continue;
+      if (cand.includes(',') || cand.includes(';') || /\band\b/i.test(cand) || /\d/.test(cand) || cand.split(/\s+/).length >= 2) {
+        author = cand;
+        break;
+      }
+    }
+  }
+  author = (author || 'Unknown author').split(/;|\n| and /)[0].replace(/\d+$/g, '').trim() || 'Unknown author';
+  return { title, firstAuthor: author };
+}
+function hasPdfHeaderFile(filePath) {
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const head = Buffer.alloc(1024);
+    const n = fs.readSync(fd, head, 0, 1024, 0);
+    return head.subarray(0, n).includes('%PDF-');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 class ReviewWorkspace {
   static open(dir, options) { return new ReviewWorkspace(dir,options); }
   constructor(dir,{seed=true}={}) { this.dir=path.join(dir,'workspace'); this.file=path.join(this.dir,'papers.json'); this.seed=seed && !fs.existsSync(path.join(dir,'.no-workspace-seed')); }
@@ -252,33 +305,76 @@ class ReviewWorkspace {
     if(!p || p.status==='finalized') throw Error('Paper missing or finalized');
     fn(p); p.updatedAt=Date.now(); this.write(all); return p;
   }
-  async importPdf({filename='Manuscript.pdf',base64,buffer,title,firstAuthor}) {
-    const data=buffer || Buffer.from(base64 || '','base64');
-    if (!data.subarray(0,1024).includes('%PDF-')) throw Error('Expected a PDF document');
+  async ensureParsed(id) {
+    const cur=this.get(id);
+    const broken=!cur.pages?.length || (cur.pages.length===1 && cur.pages[0]?.title==='PDF preview unavailable');
+    if(!cur.pdfPath || !broken) return cur;
+    const file=path.join(this.dir,cur.pdfPath);
+    if(!fs.existsSync(file)) return cur;
+    let pages=null, metadata={}, parseError=null;
+    try { ({pages,metadata}=JSON.parse((await python([file])).stdout)); }
+    catch(err) { parseError=String(err?.stderr||err?.message||'Failed to parse PDF').trim(); }
+    const all=this.ensureSeeded();
+    const p=all.find(v=>v.id===id);
+    if(!p) return cur;
+    if(Array.isArray(pages) && pages.length) {
+      p.pages=pages; p.pageCount=pages.length; delete p.parseError;
+      const inferred=inferMetadataFields(pages,metadata,p.title,'','');
+      if(p.firstAuthor==='Unknown author' && inferred.firstAuthor!=='Unknown author') p.firstAuthor=inferred.firstAuthor;
+      p.updatedAt=Date.now(); this.write(all);
+    } else if(parseError) {
+      p.parseError=parseError; p.updatedAt=Date.now(); this.write(all);
+    }
+    return p;
+  }
+  async importPdf({filename='Manuscript.pdf',base64,buffer,sourceFile,title,firstAuthor}) {
     const id=randomUUID(), pdfPath='pdfs/'+id+'.pdf', file=path.join(this.dir,pdfPath);
-    fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700}); fs.writeFileSync(file,data,{mode:0o600});
-    let pages=[{pageNumber:1,width:612,height:792,title:'PDF preview unavailable',sections:[],textBlocks:[]}], metadata={};
-    try { ({pages,metadata}=JSON.parse((await python([file])).stdout)); } catch {}
-    title=(title || metadata.title || pages[0]?.textBlocks[0]?.text || path.basename(filename,'.pdf')).trim();
-    firstAuthor=(firstAuthor || metadata.author || pages[0]?.textBlocks[1]?.text || 'Unknown author').split(/;|\n| and /)[0].trim();
+    fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});
+    if (sourceFile) {
+      if (!hasPdfHeaderFile(sourceFile)) throw Error('Expected a PDF document');
+      try { fs.renameSync(sourceFile, file); fs.chmodSync(file, 0o600); }
+      catch { fs.copyFileSync(sourceFile, file); fs.chmodSync(file, 0o600); try { fs.unlinkSync(sourceFile); } catch {} }
+    } else {
+      const data=buffer || Buffer.from(base64 || '','base64');
+      if (!data.subarray(0,1024).includes('%PDF-')) throw Error('Expected a PDF document');
+      fs.writeFileSync(file,data,{mode:0o600});
+    }
+    let pages=[{pageNumber:1,width:612,height:792,title:'PDF preview unavailable',sections:[],textBlocks:[]}], metadata={}, parseError=null;
+    try { ({pages,metadata}=JSON.parse((await python([file])).stdout)); }
+    catch(err) { parseError=String(err?.stderr||err?.message||'Failed to parse PDF').trim(); }
+    const inferred=inferMetadataFields(pages,metadata,filename,title,firstAuthor);
+    title=inferred.title;
+    firstAuthor=inferred.firstAuthor;
     const all=this.ensureSeeded(), norm=s=>s.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
     const edition=1+Math.max(0,...all.filter(p=>norm(p.title)===norm(title)).map(p=>p.edition));
     const paper={id,title,firstAuthor,edition,status:'todo',pdfPath,pageCount:pages.length,pages,annotations:[],createdAt:Date.now(),updatedAt:Date.now()};
+    if(parseError) paper.parseError=parseError;
     all.push(paper); this.write(all); return paper;
   }
   async renderPdfPage(id,num,dpi=144) {
-    const p=this.get(id);
-    if (!p.pdfPath || !Number.isInteger(num) || num<1 || num>p.pageCount || !Number.isInteger(dpi) || dpi<36 || dpi>300) throw Error('Invalid PDF page');
+    const p=await this.ensureParsed(id);
+    if (!p.pdfPath || !Number.isInteger(num) || num<1 || num>p.pageCount || !Number.isInteger(dpi) || dpi<36 || dpi>300) {
+      if (p.parseError) throw Error(p.parseError);
+      throw Error('Invalid PDF page');
+    }
     const dir=path.join(this.dir,'pages',p.id), file=path.join(dir,'p'+num+(dpi===144?'':'-'+dpi)+'.png');
     if(!fs.existsSync(file)) {
       fs.mkdirSync(dir,{recursive:true}); const tmp=file+randomUUID()+'.png';
-      await python([path.join(this.dir,p.pdfPath),String(num),String(dpi),tmp]); fs.renameSync(tmp,file);
+      try {
+        await python([path.join(this.dir,p.pdfPath),String(num),String(dpi),tmp]); fs.renameSync(tmp,file);
+      } catch (err) {
+        if (fs.existsSync(tmp)) try { fs.unlinkSync(tmp); } catch {}
+        throw Error(p.parseError || String(err?.stderr||err?.message||'Failed to render PDF page').trim());
+      }
     }
     return {buffer:fs.readFileSync(file),contentType:'image/png'};
   }
 
   async runAutoReview(id,{store,callLlm,force=false}={}) {
-    const paper=this.get(id);
+    const paper=await this.ensureParsed(id);
+    if(paper.parseError && paper.pages.length===1 && paper.pages[0]?.title==='PDF preview unavailable') {
+      throw Error(paper.parseError);
+    }
     if(paper.status!=='todo' && !force) throw Error('Already reviewed');
     let audit=null;
     if(paper.pdfPath) try { audit = await pdfIngest.auditPdf(path.join(this.dir,paper.pdfPath)); } catch {}
@@ -411,7 +507,7 @@ class ReviewWorkspace {
     const srcArg=p.pdfPath?path.join(this.dir,p.pdfPath):'--blank';
     try {
       await python(['--export',srcArg,specFile,outFile]);
-      const base=(p.title||'Manuscript').replace(/[\\/:*?"<>|]+/g,' ').trim().slice(0,80)||'Manuscript';
+      const base=cleanOneLine(p.title||'Manuscript').replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim().slice(0,80)||'Manuscript';
       const filename=`${base}_Edition${p.edition}_Reviewed.pdf`;
       if(saveToDisk || outputPath) {
         const downloadsDir=path.join(os.homedir(),'Downloads');

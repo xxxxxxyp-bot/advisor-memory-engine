@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, appendFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { CONFIG_SPEC, resolveConfig, buildSchema } from './config.mjs';
 import core from '../engine/src/engine.js';
+import pythonEnv from '../engine/src/python_env.js';
 export { createMemoryHub } from '../lib/memory-hub.js';
 export const name = 'advisor-memory';
 export const inject = ['systemPrompt', 'agents', 'sessions', 'llm'];
@@ -152,6 +153,13 @@ export function apply(ctx, rawConfig) {
     } catch { ctx.logger?.warn?.('导师记忆调试日志写入失败'); }
   }
   if (!config.recallAllActive && !semantic) log('semantic_provider_unconfigured');
+  try {
+    const pyDiag = pythonEnv.diagnoseEnvironment();
+    if (!pyDiag.pythonReady) {
+      log('python_pymupdf_missing', { platform: pyDiag.platform, arch: pyDiag.arch });
+      ctx.logger?.warn?.(`advisor-memory: PDF preview/audit requires Python + PyMuPDF (${pyDiag.platform}/${pyDiag.arch}). ${pyDiag.hint}`);
+    }
+  } catch { /* ignore diagnostic failure */ }
   const renderCache = new Map();
   function format(review) {
     const cards = retrieval.renderCards(review);

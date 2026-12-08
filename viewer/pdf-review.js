@@ -82,8 +82,15 @@ export function workspace(p,api){
   function close(){menu?.remove();menu=null;}
   for(const page of p.pages){
     const sheet=el('section','','sheet');pages.push(sheet);inner.append(sheet);sheet.style.aspectRatio=page.width+'/'+page.height;
-    if(p.pdfPath){const img=el('img');img.loading='lazy';img.alt='Page '+page.pageNumber;img.src='/advisor-memory/paper/page?id='+encodeURIComponent(p.id)+'&page='+page.pageNumber;sheet.append(img);
-      img.onerror=()=>{img.remove();sheet.classList.add('fallback');if(!page.textBlocks.length){const link=el('a','Open original PDF');link.href='/advisor-memory/paper/pdf?id='+encodeURIComponent(p.id);link.target='_blank';link.rel='noopener';sheet.append(el('p','Page preview unavailable'),link);}};
+    if(p.pdfPath){const src='/advisor-memory/paper/page?id='+encodeURIComponent(p.id)+'&page='+page.pageNumber;
+      const img=el('img');img.loading='lazy';img.alt='Page '+page.pageNumber;img.src=src;sheet.append(img);
+      img.onerror=async()=>{img.remove();sheet.classList.add('fallback');if(!page.textBlocks.length){
+        let detail=p.parseError||'';
+        if(!detail){try{const r=await fetch(src);if(!r.ok){const d=await r.json();detail=d.error||'';}}catch{}}
+        const retry=el('button','Retry Render');retry.onclick=()=>window.boot();
+        const link=el('a','Open original PDF');link.href='/advisor-memory/paper/pdf?id='+encodeURIComponent(p.id);link.target='_blank';link.rel='noopener';
+        sheet.append(el('p','Page preview unavailable'),detail?el('pre',detail):el('small','请在 DSH 对话中让 Agent 执行 advisor_install_pack({ setupPython: true })，或终端运行 npm run setup:advisor -- --setup-python'),retry,link);
+      }};
       for(const b of page.textBlocks){const t=el('span',b.text,'block');Object.assign(t.style,{left:b.x*100+'%',top:b.y*100+'%',width:b.w*100+'%',height:b.h*100+'%'});sheet.append(t);}
     }else{
       sheet.classList.add('demo');sheet.append(el('small','ROBOTICS RESEARCH  /  MANUSCRIPT'),el('h2',page.pageNumber===1?p.title:page.title),el('i',p.firstAuthor));

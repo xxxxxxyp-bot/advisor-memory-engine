@@ -11,6 +11,8 @@ Everything after linking the plugin into DSH is designed to be **executed intera
 ```bash
 git clone https://github.com/xxxxxxyp-bot/advisor-memory-engine.git
 cd advisor-memory-engine
+npm install        # runs postinstall check & auto-configures Python/PyMuPDF (macOS Apple Silicon & Windows 10+)
+npm run doctor     # optional: inspect JSON diagnostics for Node, Python, uv, and PyMuPDF
 npm run install:integration
 ```
 

@@ -6,8 +6,11 @@ const { execFileSync } = require('node:child_process');
 const { MemoryEngine } = require('../src/engine');
 const { ReviewWorkspace } = require('../src/review_workspace');
 const packs = require('../src/packs');
+const pythonEnv = require('../src/python_env');
 
 function pythonBin() {
+  const found = pythonEnv.findWorkingPython();
+  if (found) return found.executable;
   const cands = [
     process.env.ADVISOR_PDF_INGEST_PYTHON,
     path.resolve(__dirname, '../../pdf-ingestor/.venv/bin/python'),
@@ -153,4 +156,17 @@ describe('Conversational DSH Agent setup & history auto-discovery', () => {
     assert.equal(ingested.stats.documents, 1);
     assert.ok(ingested.stats.structured_annotations >= 2);
   }));
+
+  it('reports cross-platform Python/PyMuPDF diagnostics and Windows/POSIX venv paths via --doctor', () => {
+    assert.equal(pythonEnv.venvPythonPath('C:\\work\\venv', 'win32'), path.join('C:\\work\\venv', 'Scripts', 'python.exe'));
+    assert.equal(pythonEnv.venvPythonPath('/tmp/venv', 'darwin'), path.join('/tmp/venv', 'bin', 'python'));
+    const diag = pythonEnv.diagnoseEnvironment();
+    assert.equal(diag.nodeOk, true);
+    assert.equal(typeof diag.pythonReady, 'boolean');
+    const setupBin = path.resolve(__dirname, '../../bin/setup-advisor.mjs');
+    const cliDiag = JSON.parse(execFileSync(process.execPath, [setupBin, '--doctor'], { encoding: 'utf8' }));
+    assert.equal(cliDiag.nodeOk, true);
+    assert.equal(cliDiag.pythonReady, true);
+    assert.ok(cliDiag.pymupdfVersion);
+  });
 });

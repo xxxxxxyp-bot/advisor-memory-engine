@@ -9,11 +9,11 @@ Core repository ships **100% clean with zero private data and zero external npm 
 
 ## Agent-First Conversational Setup
 
-1. Link the plugin once into DSH:
+1. Link the plugin once into DSH (`npm install` automatically checks & configures cross-platform Python + PyMuPDF for macOS Apple Silicon & Windows 10+; verify anytime with `npm run doctor`):
    ```bash
    git clone https://github.com/xxxxxxyp-bot/advisor-memory-engine.git
    cd advisor-memory-engine
-   npm run install:integration
+   npm install && npm run install:integration
    ```
 2. Inside DSH chat, tell the Agent:
    > "List available Advisor Memory packs and anchors (`advisor_list_packs`), install the matching pack/subset without demo papers and set up Python (`advisor_install_pack`), then scan my historical review folder (`advisor_discover_history`) and ingest the annotated PDFs (`advisor_ingest_pdf`)."

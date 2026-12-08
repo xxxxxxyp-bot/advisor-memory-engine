@@ -12,7 +12,10 @@ import { existsSync, mkdirSync, copyFileSync, readdirSync, readFileSync, statSyn
 import { join, resolve, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const pythonEnv = require('../engine/src/python_env.js');
 
 const PKG_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PACKS_DIR = join(PKG_ROOT, 'packs');
@@ -28,7 +31,9 @@ function parseArgs(argv) {
     noDemo: false,
     force: false,
     setupPython: false,
-    skipSeed: false
+    skipSeed: false,
+    doctor: false,
+    postinstall: false
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -40,6 +45,8 @@ function parseArgs(argv) {
     else if (a === '--force') opts.force = true;
     else if (a === '--setup-python') opts.setupPython = true;
     else if (a === '--skip-seed') opts.skipSeed = true;
+    else if (a === '--doctor') opts.doctor = true;
+    else if (a === '--postinstall') opts.postinstall = true;
   }
   return opts;
 }
@@ -124,27 +131,42 @@ function installPack(memoryDir, packId, force) {
 }
 
 function setupPythonVenv() {
-  const venvDir = join(INGESTOR_DIR, '.venv');
-  const pyBin = join(venvDir, 'bin', 'python');
-  if (!existsSync(INGESTOR_DIR)) {
-    throw new Error(`未找到 pdf-ingestor 目录：${INGESTOR_DIR}`);
+  return pythonEnv.setupPythonVenv({ ingestorDir: INGESTOR_DIR });
+}
+
+function runDoctor() {
+  const diag = pythonEnv.diagnoseEnvironment();
+  console.log(JSON.stringify(diag, null, 2));
+  if (!diag.ok) process.exitCode = 1;
+}
+
+function runPostinstall() {
+  if (process.env.ADVISOR_SKIP_POSTINSTALL === '1' || process.env.CI === 'true') {
+    return;
   }
-  const hasUv = spawnSync('which', ['uv'], { encoding: 'utf8' }).status === 0;
-  if (!existsSync(pyBin)) {
-    const createRes = hasUv
-      ? spawnSync('uv', ['venv', venvDir], { stdio: 'inherit' })
-      : spawnSync('python3', ['-m', 'venv', venvDir], { stdio: 'inherit' });
-    if (createRes.status !== 0) throw new Error('创建 pdf-ingestor Python 虚拟环境失败');
+  const diag = pythonEnv.diagnoseEnvironment();
+  if (diag.pythonReady) {
+    console.log(`[advisor-memory-engine] PDF Python/PyMuPDF ready: ${diag.pythonPath} (pymupdf ${diag.pymupdfVersion})`);
+    return;
   }
-  const installRes = hasUv
-    ? spawnSync('uv', ['pip', 'install', '--python', pyBin, 'pymupdf', 'pillow', '-e', INGESTOR_DIR], { stdio: 'inherit' })
-    : spawnSync(pyBin, ['-m', 'pip', 'install', 'pymupdf', 'pillow', '-e', INGESTOR_DIR], { stdio: 'inherit' });
-  if (installRes.status !== 0) throw new Error('安装 pdf-ingestor 依赖失败');
-  return { venvDir, python: pyBin };
+  try {
+    const res = pythonEnv.setupPythonVenv({ ingestorDir: INGESTOR_DIR, quiet: false });
+    console.log(`[advisor-memory-engine] Configured PDF Python environment at ${res.python} (pymupdf ${res.pymupdfVersion})`);
+  } catch (err) {
+    console.warn(`[advisor-memory-engine] Optional Python/PyMuPDF auto-setup incomplete: ${err.message}`);
+  }
 }
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.doctor) {
+    runDoctor();
+    return;
+  }
+  if (opts.postinstall) {
+    runPostinstall();
+    return;
+  }
   if (opts.listPacks) {
     console.log(JSON.stringify(loadRegistry(), null, 2));
     return;
@@ -165,9 +187,11 @@ function main() {
   if (opts.setupPython) {
     summary.python = setupPythonVenv();
   } else {
-    const bundled = join(INGESTOR_DIR, '.venv', 'bin', 'python');
-    const sibling = resolve(PKG_ROOT, '../pdf-ingestor/.venv/bin/python');
-    summary.pythonDetected = existsSync(bundled) ? bundled : existsSync(sibling) ? sibling : null;
+    const diag = pythonEnv.diagnoseEnvironment();
+    summary.pythonDetected = diag.pythonPath;
+    summary.pythonReady = diag.pythonReady;
+    summary.pymupdfVersion = diag.pymupdfVersion;
+    if (diag.hint) summary.pythonHint = diag.hint;
   }
   console.log(JSON.stringify(summary, null, 2));
 }
