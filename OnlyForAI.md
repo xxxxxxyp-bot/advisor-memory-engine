@@ -10,7 +10,7 @@
 
 ```yaml
 project: advisor-memory-engine
-version: 1.3.2
+version: 1.4.0
 repository: https://github.com/xxxxxxyp-bot/advisor-memory-engine
 license: MIT
 runtime:
@@ -64,7 +64,7 @@ Agents operating or modifying this codebase MUST respect these invariants:
 advisor-memory-engine/
 ├── OnlyForAI.md                  # THIS FILE: machine-facing identity, spec & playbooks
 ├── AGENT_INSTALL.md              # Human+Agent conversational onboarding script
-├── package.json                  # ESM pkg ("advisor-memory-engine" v1.3.1), zero runtime deps, runs postinstall Python check/setup
+├── package.json                  # ESM pkg ("advisor-memory-engine" v1.4.0, "dsh-plugin" keyword), zero runtime deps, runs postinstall Python check/setup
 ├── cordis.patch.yml              # Default Cordis plugin config block (id: advisor-memory)
 ├── dsh/
 │   ├── host.mjs                  # Cordis entry (apply): registers 9 advisor_* tools, hooks systemPrompt & turn-stopping, mounts viewerRoutes
@@ -88,8 +88,8 @@ advisor-memory-engine/
 │   ├── pdf-review.js             # High-DPI trackpad pinch-zoom PDF workspace, visible fallback diagnostics, SVG leader lines
 │   └── styles.css
 ├── packs/
-│   ├── registry.json             # Index of available domain anchor packs
-│   └── robotics-embodied-ai/     # Pretrained pack: 128 nodes, 108 edges (Robotics, Embodied AI, Tactile, VLA, 3D Vision, Sim-to-Real)
+│   ├── registry.json             # Index of 6 v2.0.0 domain anchor packs (710 nodes, 603 edges, 143 criteria, 426 anchors, 0 MUST_BLOCK)
+│   └── <packId>/                 # robotics-embodied-ai, llm-reasoning, vision-multimodal, ai-systems-kernels, generative-world-models, theory-interpretability
 ├── pdf-ingestor/                 # Isolated Python extractor package (+ unittests)
 └── bin/
     ├── setup-advisor.mjs         # CLI setup (--empty, --pack, --list-packs, --no-demo, --setup-python, --force)
@@ -139,7 +139,7 @@ advisor-memory-engine/
 When a user says *"install advisor-memory"*, *"configure my review preferences"*, or *"import my past annotated papers"*:
 1. **Inspect State**: Call `advisor_list_packs()` with `{}`. Check `packs` list, current `store` counts (`nodes`, `edges`, `proposals`), and `python` environment status.
 2. **Consult User Briefly** (do not guess domain or destructive flags):
-   - Show available domain packs (currently `robotics-embodied-ai`: 26 criteria, 78 anchors, 128 nodes, 108 edges covering Robotics, Embodied AI, Tactile Sensing, Manipulation, VLA, 3D Vision, Sim-to-Real).
+   - Show available domain packs (6 `v2.0.0` packs totaling 143 criteria, 426 anchors, 710 nodes, 603 edges across `robotics-embodied-ai`, `llm-reasoning`, `vision-multimodal`, `ai-systems-kernels`, `generative-world-models`, `theory-interpretability`).
    - Ask if they want: (a) full domain pack, (b) filtered subset by keywords/criteria IDs, or (c) clean empty start (`mode: 'empty'`). Also ask if they want to hide demo papers (`noDemo: true`) and install Python support (`setupPython: true`) if missing.
 3. **Install / Configure**:
    - Example (robotics partial subset for a real advisor):

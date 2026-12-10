@@ -1,7 +1,7 @@
 # Advisor-Memory-Engine
 
 **An evolving academic paper review memory engine and interactive review workspace for DeepSeek Harness (DSH) and research groups.**  
-Core repository ships **100% clean with zero private data and zero external npm runtime dependencies**. Domain pack discovery, selective anchor subset installation, Python environment setup, and historical annotated-PDF discovery + ingestion are all exposed directly as **DSH Agent tools**.
+Core repository ships **100% clean with zero private data and zero external npm runtime dependencies**, alongside **6 modular `v2.0.0` domain packs** (`robotics-embodied-ai`, `llm-reasoning`, `vision-multimodal`, `ai-systems-kernels`, `generative-world-models`, `theory-interpretability` — 710 nodes, 603 edges, 143 criteria, 426 contrastive anchors, 0 `MUST_BLOCK`). Domain pack discovery, selective anchor subset installation, Python environment setup, and historical annotated-PDF discovery + ingestion are all exposed directly as **DSH Agent tools**.
 
 > **[For AI Agents: OnlyForAI.md](OnlyForAI.md)** · **[中文文档](README.md)** · **[Agent Setup Playbook](AGENT_INSTALL.md)** · **[Domain Packs](packs/README.md)** · **[PDF Ingestor Guide](pdf-ingestor/README.md)**
 

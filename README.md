@@ -10,7 +10,7 @@
 ## 核心特性
 
 1. **DSH 对话驱动的一站式配置（全程交给 Agent）**
-   - **`advisor_list_packs`**：列出所有可选领域包（Packages）、包内 26 条判据与锚点目录，以及当前记忆库 / Python PDF 环境状态。
+   - **`advisor_list_packs`**：列出全部 6 个可选科研领域包（Packages：`robotics-embodied-ai`、`llm-reasoning`、`vision-multimodal`、`ai-systems-kernels`、`generative-world-models`、`theory-interpretability`，合计 143 条判据、426 个对比锚点、0 `MUST_BLOCK`），以及当前记忆库 / Python PDF 环境状态。
    - **`advisor_install_pack`**：支持全量挂载领域包、按 **`includeCriteriaIds` / `includeKeywords` 精准筛选引入部分判据及其闭合正反锚点**、初始化纯空白记忆库（`mode: "empty"`）、清理示例论文（`clearDemoPapers`）与自动安装 Python 环境（`setupPython`），**修改实时热生效，无需重启 DSH**。
    - **`advisor_discover_history`**：离线递归扫描用户提供的历史文件夹，自动甄别含批注/手写画笔的 PDF 与配套审稿文本（跳过纯空白 PDF），返回推荐导入列表。
 2. **Pre-Agent 历史工作数据无缝冷启动（`advisor_ingest_pdf` + `advisor_propose`）**

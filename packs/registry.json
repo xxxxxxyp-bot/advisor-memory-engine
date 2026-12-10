@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "description": "Optional pre-trained domain anchor packages for Advisor-Memory-Engine. Core installation starts empty; select a domain pack matching the advisor's research area or bootstrap directly from historical annotated PDFs.",
+  "description": "Optional pre-trained domain anchor packages for Advisor-Memory-Engine. Core installation starts empty; select one or more domain packs matching the advisor research area or bootstrap directly from historical annotated PDFs.",
   "packs": [
     {
       "id": "robotics-embodied-ai",
       "path": "packs/robotics-embodied-ai",
-      "version": "1.0.0",
+      "version": "2.0.0",
       "name": "Robotics, Embodied AI & Tactile Manipulation",
       "domains": [
         "robotics",
@@ -17,14 +17,134 @@
         "sim-to-real"
       ],
       "stats": {
-        "nodes": 128,
-        "edges": 108,
+        "nodes": 124,
+        "edges": 107,
         "concepts": 20,
         "stances": 4,
-        "criteria": 26,
-        "anchors": 78
+        "criteria": 25,
+        "anchors": 75
       },
       "installCommand": "npm run setup:advisor -- --pack robotics-embodied-ai"
+    },
+    {
+      "id": "llm-reasoning",
+      "path": "packs/llm-reasoning",
+      "version": "2.0.0",
+      "name": "Large Language Models, Reasoning & Alignment",
+      "domains": [
+        "llm",
+        "reasoning",
+        "math-code",
+        "alignment",
+        "rlhf-dpo",
+        "agents",
+        "rag",
+        "long-context"
+      ],
+      "stats": {
+        "nodes": 117,
+        "edges": 99,
+        "concepts": 20,
+        "stances": 4,
+        "criteria": 23,
+        "anchors": 70
+      },
+      "installCommand": "npm run setup:advisor -- --pack llm-reasoning"
+    },
+    {
+      "id": "vision-multimodal",
+      "path": "packs/vision-multimodal",
+      "version": "2.0.0",
+      "name": "Vision-Language Models & Multimodal Perception",
+      "domains": [
+        "vision-language",
+        "multimodal",
+        "grounding",
+        "detection-segmentation",
+        "video-understanding",
+        "3d-vision",
+        "ocr"
+      ],
+      "stats": {
+        "nodes": 118,
+        "edges": 99,
+        "concepts": 20,
+        "stances": 4,
+        "criteria": 24,
+        "anchors": 70
+      },
+      "installCommand": "npm run setup:advisor -- --pack vision-multimodal"
+    },
+    {
+      "id": "ai-systems-kernels",
+      "path": "packs/ai-systems-kernels",
+      "version": "2.0.0",
+      "name": "AI Systems, GPU Kernels & Efficient Serving",
+      "domains": [
+        "ai-systems",
+        "gpu-kernels",
+        "cuda-triton",
+        "llm-serving",
+        "distributed-training",
+        "quantization",
+        "mlsys"
+      ],
+      "stats": {
+        "nodes": 119,
+        "edges": 99,
+        "concepts": 20,
+        "stances": 4,
+        "criteria": 24,
+        "anchors": 71
+      },
+      "installCommand": "npm run setup:advisor -- --pack ai-systems-kernels"
+    },
+    {
+      "id": "generative-world-models",
+      "path": "packs/generative-world-models",
+      "version": "2.0.0",
+      "name": "Generative Diffusion, 3D Synthesis & World Models",
+      "domains": [
+        "diffusion",
+        "flow-matching",
+        "world-models",
+        "video-generation",
+        "3d-generation",
+        "3dgs-nerf",
+        "controllable-synthesis"
+      ],
+      "stats": {
+        "nodes": 117,
+        "edges": 101,
+        "concepts": 18,
+        "stances": 4,
+        "criteria": 24,
+        "anchors": 71
+      },
+      "installCommand": "npm run setup:advisor -- --pack generative-world-models"
+    },
+    {
+      "id": "theory-interpretability",
+      "path": "packs/theory-interpretability",
+      "version": "2.0.0",
+      "name": "Learning Theory & Mechanistic Interpretability",
+      "domains": [
+        "mechanistic-interpretability",
+        "sparse-autoencoders",
+        "causal-circuits",
+        "learning-theory",
+        "generalization-bounds",
+        "optimization-theory"
+      ],
+      "stats": {
+        "nodes": 115,
+        "edges": 98,
+        "concepts": 19,
+        "stances": 4,
+        "criteria": 23,
+        "anchors": 69
+      },
+      "installCommand": "npm run setup:advisor -- --pack theory-interpretability"
     }
   ]
 }

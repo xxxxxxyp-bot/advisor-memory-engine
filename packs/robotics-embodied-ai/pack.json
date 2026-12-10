@@ -1,8 +1,8 @@
 {
   "id": "robotics-embodied-ai",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "name": "Robotics, Embodied AI & Tactile Manipulation",
-  "summary": "Distilled academic review criteria, advisor stances, and 78 contrastive positive/negative paper anchors for robotics, tactile sensing, sim-to-real transfer, 3D vision, and VLA manipulation.",
+  "summary": "Distilled v2 multi-conference (ICLR/NeurIPS/CoRL/ICML/TMLR) review criteria, stances, and 75 contrastive anchors for robotics, tactile sensing, sim-to-real transfer, physical deployment, and VLA manipulation.",
   "domains": [
     "robotics",
     "embodied-ai",
@@ -13,12 +13,12 @@
     "sim-to-real"
   ],
   "stats": {
-    "nodes": 128,
-    "edges": 108,
+    "nodes": 124,
+    "edges": 107,
     "concepts": 20,
     "stances": 4,
-    "criteria": 26,
-    "anchors": 78,
+    "criteria": 25,
+    "anchors": 75,
     "mustBlock": 0
   },
   "files": [

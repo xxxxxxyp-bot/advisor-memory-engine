@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "engine": "advisor-memory-engine",
+  "createdAt": 1796807499037,
+  "counters": {
+    "compiledFrom": "/data/advisor-corpus/distill_work/v2/ai-systems-kernels/stage_b_taxonomy.json",
+    "mode": "direct",
+    "ablation": "full_contrastive",
+    "layer": "all"
+  }
+}

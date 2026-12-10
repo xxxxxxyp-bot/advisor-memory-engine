@@ -1,0 +1,31 @@
+{
+  "id": "vision-multimodal",
+  "version": "2.0.0",
+  "name": "Vision-Language Models & Multimodal Perception",
+  "summary": "Distilled v2 multi-conference review criteria, stances, and 70 contrastive anchors for VLMs, multimodal grounding vs. language shortcuts, detection/segmentation, video understanding, 3D vision, and OCR.",
+  "domains": [
+    "vision-language",
+    "multimodal",
+    "grounding",
+    "detection-segmentation",
+    "video-understanding",
+    "3d-vision",
+    "ocr"
+  ],
+  "stats": {
+    "nodes": 118,
+    "edges": 99,
+    "concepts": 20,
+    "stances": 4,
+    "criteria": 24,
+    "anchors": 70,
+    "mustBlock": 0
+  },
+  "files": [
+    "nodes.jsonl",
+    "edges.jsonl",
+    "proposals.jsonl",
+    "meta.json"
+  ],
+  "license": "MIT"
+}

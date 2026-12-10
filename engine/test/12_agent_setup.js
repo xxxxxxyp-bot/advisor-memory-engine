@@ -45,8 +45,9 @@ describe('Conversational DSH Agent setup & history auto-discovery', () => {
     const engine = await MemoryEngine.open({ dir });
     const listed = packs.listPacks({ store: engine.store, dataDir: dir });
     assert.equal(listed.currentStatus.totalNodes, 0);
+    assert.equal(listed.packs.length, 6);
     const rob = listed.packs.find(p => p.id === 'robotics-embodied-ai');
-    assert.ok(rob && rob.criteriaCatalog.length === 26);
+    assert.ok(rob && rob.criteriaCatalog.length === 25);
 
     const pickedId = rob.criteriaCatalog[0].id;
     const partial = await packs.installPack({
@@ -57,7 +58,7 @@ describe('Conversational DSH Agent setup & history auto-discovery', () => {
     });
     assert.equal(partial.ok, true);
     assert.equal(partial.selectedCriteriaCount, 1);
-    assert.ok(partial.addedNodes > 1 && partial.addedNodes < 128);
+    assert.ok(partial.addedNodes > 1 && partial.addedNodes < 124);
     assert.equal(engine.store.allNodes().filter(n => n.nodeType === 'criterion').length, 1);
     assert.ok(fs.existsSync(path.join(dir, '.no-workspace-seed')));
     for (const e of engine.store.allEdges()) {
@@ -66,8 +67,25 @@ describe('Conversational DSH Agent setup & history auto-discovery', () => {
 
     // Subsequent full pack install merges remaining nodes idempotently without duplicating already installed nodes
     const full = await packs.installPack({ store: engine.store, packId: 'robotics-embodied-ai' });
-    assert.equal(full.totalNodes, 128);
-    assert.equal(full.totalEdges, 108);
+    assert.equal(full.totalNodes, 124);
+    assert.equal(full.totalEdges, 107);
+    assert.equal(engine.store.allNodes().filter(n => n.nodeType === 'criterion' && n.severity === 'MUST_BLOCK').length, 0);
+
+    // Every registered domain pack loads cleanly with 0 orphan edges and 0 MUST_BLOCK
+    for (const entry of listed.packs) {
+      assert.ok(entry.criteriaCatalog.length >= 20, `Pack ${entry.id} has expected criteria`);
+      await withDir(async pdir => {
+        const pe = await MemoryEngine.open({ dir: pdir });
+        const inst = await packs.installPack({ store: pe.store, packId: entry.id, noDemo: true });
+        assert.equal(inst.ok, true);
+        assert.equal(inst.totalNodes, entry.stats.nodes);
+        assert.equal(inst.totalEdges, entry.stats.edges);
+        assert.equal(pe.store.allNodes().filter(n => n.nodeType === 'criterion' && n.severity === 'MUST_BLOCK').length, 0);
+        for (const e of pe.store.allEdges()) {
+          assert.ok(pe.store.nodes.has(e.sourceId) && pe.store.nodes.has(e.targetId), `Orphan edge in ${entry.id}`);
+        }
+      });
+    }
   }));
 
   it('clears built-in demo papers while preserving real uploaded PDFs and resets safely when forced', () => withDir(async dir => {
@@ -144,7 +162,7 @@ describe('Conversational DSH Agent setup & history auto-discovery', () => {
 
     const installed = await tools.get('advisor_install_pack').execute({
       packId: 'robotics-embodied-ai',
-      includeKeywords: ['recalibration'],
+      includeKeywords: ['baseline'],
       noDemo: true
     });
     assert.equal(installed.ok, true);

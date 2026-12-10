@@ -1,0 +1,32 @@
+{
+  "id": "llm-reasoning",
+  "version": "2.0.0",
+  "name": "Large Language Models, Reasoning & Alignment",
+  "summary": "Distilled v2 multi-conference review criteria, stances, and 70 contrastive anchors for LLM reasoning, RLHF/DPO alignment, agentic tool use, RAG, long-context evaluation, and contamination controls.",
+  "domains": [
+    "llm",
+    "reasoning",
+    "math-code",
+    "alignment",
+    "rlhf-dpo",
+    "agents",
+    "rag",
+    "long-context"
+  ],
+  "stats": {
+    "nodes": 117,
+    "edges": 99,
+    "concepts": 20,
+    "stances": 4,
+    "criteria": 23,
+    "anchors": 70,
+    "mustBlock": 0
+  },
+  "files": [
+    "nodes.jsonl",
+    "edges.jsonl",
+    "proposals.jsonl",
+    "meta.json"
+  ],
+  "license": "MIT"
+}

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0 (2026-12-10)
+
+- **全学科 6 大科研领域记忆包齐发（`v2.0.0` 多会议 + 拒稿平衡 + Pre-AI 蒸馏口径）**：
+  - 全量合入 6 个学科领域包：[`robotics-embodied-ai`](packs/robotics-embodied-ai/pack.json)（124 节点 / 107 边）、[`llm-reasoning`](packs/llm-reasoning/pack.json)（117 节点 / 99 边）、[`vision-multimodal`](packs/vision-multimodal/pack.json)（118 节点 / 99 边）、[`ai-systems-kernels`](packs/ai-systems-kernels/pack.json)（119 节点 / 99 边）、[`generative-world-models`](packs/generative-world-models/pack.json)（117 节点 / 101 边）、[`theory-interpretability`](packs/theory-interpretability/pack.json)（115 节点 / 98 边）
+  - 合计 **710 节点、603 条边、143 条正交审稿判据、426 个论文对比锚点**，严格保持 `0` 留出集泄漏、`0` 孤儿边、`0` 硬性 `MUST_BLOCK`
+  - 同步更新 `packs/registry.json` 与 `packs/README.md`，支持 `advisor_list_packs` / `advisor_install_pack` 按学科与关键词子图组合安装
+- **DSH 插件市场与 npm 生态就绪**：
+  - 在 `package.json` 补齐首位核心抓取关键词 `"dsh-plugin"`，适配 `dsh-plugin-shop`、`dsh-plugin-market`、`dsh-update-center`、`dshseek.com` 与 `dsh-plugin-audit` 自动索引及版本更新检测
+
 ## 1.3.2 (2026-12-08)
 
 - **彻底移除默认内置测试论文（空队列开局 + 升级清理）**：

@@ -1,0 +1,30 @@
+{
+  "id": "theory-interpretability",
+  "version": "2.0.0",
+  "name": "Learning Theory & Mechanistic Interpretability",
+  "summary": "Distilled v2 multi-conference review criteria, stances, and 69 contrastive anchors for mechanistic interpretability, sparse autoencoders, causal circuits, generalization bounds, and optimization theory.",
+  "domains": [
+    "mechanistic-interpretability",
+    "sparse-autoencoders",
+    "causal-circuits",
+    "learning-theory",
+    "generalization-bounds",
+    "optimization-theory"
+  ],
+  "stats": {
+    "nodes": 115,
+    "edges": 98,
+    "concepts": 19,
+    "stances": 4,
+    "criteria": 23,
+    "anchors": 69,
+    "mustBlock": 0
+  },
+  "files": [
+    "nodes.jsonl",
+    "edges.jsonl",
+    "proposals.jsonl",
+    "meta.json"
+  ],
+  "license": "MIT"
+}

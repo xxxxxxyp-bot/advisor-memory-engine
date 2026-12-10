@@ -1,0 +1,31 @@
+{
+  "id": "ai-systems-kernels",
+  "version": "2.0.0",
+  "name": "AI Systems, GPU Kernels & Efficient Serving",
+  "summary": "Distilled v2 multi-conference (ICLR/NeurIPS/ICML/MLSys/COLM) review criteria, stances, and 71 contrastive anchors for CUDA/Triton kernels, KV-cache & LLM serving, distributed training, quantization, and end-to-end profiling.",
+  "domains": [
+    "ai-systems",
+    "gpu-kernels",
+    "cuda-triton",
+    "llm-serving",
+    "distributed-training",
+    "quantization",
+    "mlsys"
+  ],
+  "stats": {
+    "nodes": 119,
+    "edges": 99,
+    "concepts": 20,
+    "stances": 4,
+    "criteria": 24,
+    "anchors": 71,
+    "mustBlock": 0
+  },
+  "files": [
+    "nodes.jsonl",
+    "edges.jsonl",
+    "proposals.jsonl",
+    "meta.json"
+  ],
+  "license": "MIT"
+}

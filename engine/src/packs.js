@@ -149,17 +149,26 @@ function selectPackClosure(nodes, edges, includeCriteriaIds, includeKeywords) {
     return false;
   });
 
+  const nodeById = new Map(nodes.map(n => [n.id, n]));
   const keepNodeIds = new Set(pickedCriteria.map(c => c.id));
-  // 2-hop closure pulls in directly connected episodes, stances, concepts, and concept-level exemptions
+  // 2-hop closure pulls in supporting episodes, stances, concepts, and concept-level exemptions
+  // without pulling in unrelated unselected criteria via shared stances/concepts.
   for (let hop = 0; hop < 2; hop++) {
+    const frontier = new Set(keepNodeIds);
     let grew = false;
     for (const e of edges) {
-      if (keepNodeIds.has(e.sourceId) && !keepNodeIds.has(e.targetId)) {
-        keepNodeIds.add(e.targetId);
-        grew = true;
-      } else if (keepNodeIds.has(e.targetId) && !keepNodeIds.has(e.sourceId)) {
-        keepNodeIds.add(e.sourceId);
-        grew = true;
+      if (frontier.has(e.sourceId) && !keepNodeIds.has(e.targetId)) {
+        const nb = nodeById.get(e.targetId);
+        if (nb && nb.nodeType !== 'criterion') {
+          keepNodeIds.add(e.targetId);
+          grew = true;
+        }
+      } else if (frontier.has(e.targetId) && !keepNodeIds.has(e.sourceId)) {
+        const nb = nodeById.get(e.sourceId);
+        if (nb && nb.nodeType !== 'criterion') {
+          keepNodeIds.add(e.sourceId);
+          grew = true;
+        }
       }
     }
     if (!grew) break;
