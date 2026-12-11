@@ -433,12 +433,16 @@ class MemoryEngine {
     return pending;
   }
 
-  async recallReview(query) {
+  async recallReview(query, opts = {}) {
     const {reviewCards} = require('./retrieve');
-    if (this.retrieval.recallAllActive || !query) return reviewCards(this.store);
+    const mergedOpts = {...this.retrieval, ...opts};
+    if (!query) return reviewCards(this.store, '', mergedOpts);
+    if (mergedOpts.recallAllActive !== false) {
+      return reviewCards(this.store, query, mergedOpts);
+    }
     await this.prepareReviewVectors();
     const [v] = await this.provider.embed([query]);
-    return reviewCards(this.store, query, {...this.retrieval, queryVector:normalize(v)});
+    return reviewCards(this.store, query, {...mergedOpts, queryVector:normalize(v)});
   }
   rejectProposal(id) { return review.decide(this.store, id, false); }
 

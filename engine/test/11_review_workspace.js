@@ -342,7 +342,7 @@ doc.save(sys.argv[1])
       const packRes=JSON.parse(execFileSync(process.execPath,[setupBin,'--pack','robotics-embodied-ai','--no-demo','--memory-dir',packDir],{encoding:'utf8'}));
       assert.equal(packRes.memory.mode,'pack');
       assert.equal(packRes.memory.nodesCount,124);
-      assert.equal(packRes.memory.criteriaCount,25);
+      assert.equal(packRes.memory.criteriaCount,22);
     }finally{fs.rmSync(packDir,{recursive:true,force:true});}
   });
 });

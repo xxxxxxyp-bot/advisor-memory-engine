@@ -9,6 +9,7 @@
         provider: ''
         model: ''
         recallAllActive: true
+        reviewTopK: 6
         reviewMode: false
         debugLog: false
         taskTimeoutMs: 120000

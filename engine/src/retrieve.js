@@ -15,6 +15,8 @@ const { TEMPLATES } = require('./prompts');
 
 const DEFAULTS = {
   recallAllActive: true,
+  reviewTopK: 0,
+  keepMustBlock: true,
   topK: Infinity,
   hopDepth: 4,
   maxSubgraphNodes: Infinity,
@@ -28,6 +30,148 @@ const DEFAULTS = {
     decayRate: 0.01
   }
 };
+
+const LEXICAL_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'are', 'was', 'were', 'have', 'has',
+  'had', 'not', 'but', 'can', 'could', 'will', 'would', 'should', 'may', 'might', 'their',
+  'there', 'these', 'those', 'they', 'them', 'its', 'into', 'over', 'under', 'between',
+  'through', 'across', 'more', 'most', 'such', 'than', 'then', 'also', 'only', 'using',
+  'used', 'use', 'based', 'via', 'when', 'where', 'which', 'while', 'how', 'what',
+  'both', 'each', 'other', 'some', 'all', 'any', 'been', 'being', 'does', 'did', 'done',
+  'paper', 'method', 'approach', 'model', 'models', 'results', 'experiments', 'proposed',
+  'propose', 'show', 'shows', 'shown', 'demonstrate', 'evaluate', 'evaluation', 'table',
+  'figure', 'section', 'work', 'authors', 'however', 'although', 'whereas', 'because',
+  'without', 'within', 'whether', 'about', 'well', 'high', 'large', 'two', 'one', 'three'
+]);
+
+const SEVERITY_PRIORITY = ['MUST_BLOCK', 'SHOULD_RAISE', 'TIER2_RADAR', 'IGNORE'];
+
+/**
+ * Extract lowercase ASCII terms (>= 3 chars, stopwords removed) and overlapping CJK bigrams
+ * for zero-dependency cross-lingual criterion retrieval.
+ */
+function tokenizeLexical(text) {
+  const s = String(text || '').toLowerCase();
+  if (!s) return [];
+  const out = [];
+  const ascii = s.match(/[a-z0-9]{3,}/g);
+  if (ascii) {
+    for (const tok of ascii) {
+      if (!LEXICAL_STOPWORDS.has(tok)) out.push(tok);
+    }
+  }
+  const cjkRuns = s.match(/[\u4e00-\u9fff]+/g);
+  if (cjkRuns) {
+    for (const run of cjkRuns) {
+      if (run.length === 1) {
+        out.push(run);
+        continue;
+      }
+      for (let i = 0; i < run.length - 1; i++) {
+        out.push(run.slice(i, i + 2));
+      }
+    }
+  }
+  return out;
+}
+
+function buildCardText(card) {
+  const c = card.criterion || {};
+  const parts = [c.content, c.triggerCondition, c.passCondition];
+  for (const e of card.evidence || []) {
+    const nd = e.node || {};
+    if (nd.nodeType === 'episode') {
+      parts.push(nd.manuscriptExcerpt, nd.reviewComment);
+    } else {
+      parts.push(nd.content);
+    }
+  }
+  return parts.filter(Boolean).join(' ');
+}
+
+function termFreqMap(tokens) {
+  const tf = new Map();
+  for (const t of tokens) tf.set(t, (tf.get(t) || 0) + 1);
+  return tf;
+}
+
+/**
+ * Rank active review cards against a manuscript/chat query via BM25 lexical matching
+ * (optionally blended with dense cosine similarity when queryVector is provided).
+ * Always preserves MUST_BLOCK criteria when keepMustBlock is enabled.
+ */
+function rankReviewCardsLexical(cards, query, { topK = 10, keepMustBlock = true, queryVector = null } = {}) {
+  const k = Number(topK);
+  if (!Array.isArray(cards) || !cards.length) return [];
+  if (!Number.isFinite(k) || k <= 0 || !String(query || '').trim()) return cards;
+
+  const mustBlock = keepMustBlock ? cards.filter(c => c.criterion?.severity === 'MUST_BLOCK') : [];
+  if (cards.length <= k && !queryVector?.length) return cards;
+
+  const docs = cards.map(card => {
+    const tokens = tokenizeLexical(buildCardText(card));
+    return { card, tf: termFreqMap(tokens), len: Math.max(1, tokens.length) };
+  });
+  const df = new Map();
+  let lenSum = 0;
+  for (const d of docs) {
+    lenSum += d.len;
+    for (const tok of d.tf.keys()) df.set(tok, (df.get(tok) || 0) + 1);
+  }
+  const nDocs = docs.length;
+  const avgDl = Math.max(1, lenSum / nDocs);
+  const qTf = termFreqMap(tokenizeLexical(query));
+  const k1 = 1.5;
+  const b = 0.75;
+
+  const rawBm25 = docs.map(d => {
+    let score = 0;
+    for (const [tok, qcnt] of qTf.entries()) {
+      const f = d.tf.get(tok) || 0;
+      if (f <= 0) continue;
+      const idf = Math.log((nDocs + 1.0) / ((df.get(tok) || 0) + 0.5)) + 1.0;
+      const qWeight = 1.0 + Math.log1p(qcnt);
+      const denom = f + k1 * (1.0 - b + b * (d.len / avgDl));
+      score += idf * qWeight * ((f * (k1 + 1.0)) / denom);
+    }
+    return score;
+  });
+
+  const maxBm25 = Math.max(0, ...rawBm25);
+  const ranked = docs.map((d, idx) => {
+    let score = rawBm25[idx];
+    if (queryVector?.length) {
+      const cardNodes = [d.card.criterion, ...(d.card.evidence || []).map(e => e.node)].filter(Boolean);
+      let maxCos = 0;
+      for (const n of cardNodes) {
+        if (n.reviewVector?.length === queryVector.length) {
+          maxCos = Math.max(maxCos, cosine(queryVector, n.reviewVector));
+        }
+      }
+      const normBm25 = maxBm25 > 0 ? score / maxBm25 : 0;
+      score = normBm25 + Math.max(0, maxCos);
+    }
+    const sevRank = SEVERITY_PRIORITY.indexOf(d.card.criterion?.severity);
+    return { card: { ...d.card, relevanceScore: Number(score.toFixed(4)) }, score, sevRank: sevRank === -1 ? 99 : sevRank, idx };
+  });
+
+  ranked.sort((a, b) => (b.score - a.score) || (a.sevRank - b.sevRank) || (a.idx - b.idx));
+
+  const limit = Math.max(k, mustBlock.length);
+  const pickedMap = new Map();
+  for (const mb of mustBlock) {
+    const match = ranked.find(r => r.card.criterion.id === mb.criterion.id);
+    pickedMap.set(mb.criterion.id, match ? match.card : mb);
+  }
+  for (const r of ranked) {
+    if (pickedMap.size >= limit) break;
+    if (!pickedMap.has(r.card.criterion.id)) pickedMap.set(r.card.criterion.id, r.card);
+  }
+
+  const chosen = Array.from(pickedMap.values());
+  chosen.sort((a, b) => SEVERITY_PRIORITY.indexOf(a.criterion.severity) - SEVERITY_PRIORITY.indexOf(b.criterion.severity));
+  return chosen;
+}
 
 /**
  * 时间新近度：指数衰减，值域 (0,1]。
@@ -123,7 +267,7 @@ function humanizeAge(ms) {
 function reviewCards(store, query = '', opts = {}) {
   const nodes = store.allNodes();
   const stances = nodes.filter(n => n.nodeType === 'stance' && (!n.status || n.status === 'active'));
-  const cards = [];
+  let cards = [];
   const vector = opts.queryVector;
   for (const criterion of nodes) {
     if (criterion.nodeType !== 'criterion' || criterion.status !== 'active') continue;
@@ -143,8 +287,16 @@ function reviewCards(store, query = '', opts = {}) {
     cards.push({criterion, evidence, missingVerdicts:['BLOCK','PASS'].filter(
       verdict => !evidence.some(e => e.node.nodeType === 'episode' && e.node.verdict === verdict))});
   }
-  const priority = ['MUST_BLOCK','SHOULD_RAISE','TIER2_RADAR','IGNORE'];
-  cards.sort((a,b) => priority.indexOf(a.criterion.severity) - priority.indexOf(b.criterion.severity));
+  const topK = Number(opts.reviewTopK ?? DEFAULTS.reviewTopK);
+  if (Number.isFinite(topK) && topK > 0 && String(query || '').trim() && cards.length > topK) {
+    cards = rankReviewCardsLexical(cards, query, {
+      topK,
+      keepMustBlock: opts.keepMustBlock !== false,
+      queryVector: vector
+    });
+  } else {
+    cards.sort((a,b) => SEVERITY_PRIORITY.indexOf(a.criterion.severity) - SEVERITY_PRIORITY.indexOf(b.criterion.severity));
+  }
   return {stances, cards};
 }
 
@@ -213,4 +365,4 @@ function formatPrompt(items, nowMs) {
   return `${header}${lines.join('\n')}\n`;
 }
 
-module.exports = { reviewCards, renderCards, retrieve, recall, expand, formatPrompt, humanizeAge, recencyScore, scoreNode, DEFAULTS };
+module.exports = { reviewCards, renderCards, retrieve, recall, expand, formatPrompt, humanizeAge, recencyScore, scoreNode, tokenizeLexical, rankReviewCardsLexical, DEFAULTS };

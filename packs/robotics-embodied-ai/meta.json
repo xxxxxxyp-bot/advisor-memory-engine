@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "engine": "advisor-memory-engine",
-  "createdAt": 1796895086441,
+  "createdAt": 1796957906847,
   "counters": {
-    "compiledFrom": "/data/advisor-corpus/distill_work/v2/robotics-embodied-ai/stage_b_taxonomy.json",
+    "compiledFrom": "/data/advisor-corpus/distill_work/v2/robotics-embodied-ai/stage_b_taxonomy_v21.json",
     "mode": "direct",
     "ablation": "full_contrastive",
     "layer": "all"

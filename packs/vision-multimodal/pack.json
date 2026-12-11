@@ -1,8 +1,8 @@
 {
   "id": "vision-multimodal",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "name": "Vision-Language Models & Multimodal Perception",
-  "summary": "Distilled v2 multi-conference review criteria, stances, and 70 contrastive anchors for VLMs, multimodal grounding vs. language shortcuts, detection/segmentation, video understanding, 3D vision, and OCR.",
+  "summary": "Distilled v2.1 high-precision multi-conference review criteria (21 criteria, 63 contrastive anchors) covering image-blind language shortcuts, distractor leakage, OCR/resolution bottlenecks, spatial hallucination, and video temporal leakage.",
   "domains": [
     "vision-language",
     "multimodal",
@@ -13,12 +13,12 @@
     "ocr"
   ],
   "stats": {
-    "nodes": 118,
-    "edges": 99,
+    "nodes": 108,
+    "edges": 84,
     "concepts": 20,
     "stances": 4,
-    "criteria": 24,
-    "anchors": 70,
+    "criteria": 21,
+    "anchors": 63,
     "mustBlock": 0
   },
   "files": [

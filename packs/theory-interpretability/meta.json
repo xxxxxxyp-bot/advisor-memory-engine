@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "engine": "advisor-memory-engine",
-  "createdAt": 1796812719947,
+  "createdAt": 1796957834401,
   "counters": {
-    "compiledFrom": "/data/advisor-corpus/distill_work/v2/theory-interpretability/stage_b_taxonomy.json",
+    "compiledFrom": "/data/advisor-corpus/distill_work/v2/theory-interpretability/stage_b_taxonomy_v21.json",
     "mode": "direct",
     "ablation": "full_contrastive",
     "layer": "all"

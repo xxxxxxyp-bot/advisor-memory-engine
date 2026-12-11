@@ -1,8 +1,8 @@
 {
   "id": "generative-world-models",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "name": "Generative Diffusion, 3D Synthesis & World Models",
-  "summary": "Distilled v2 multi-conference review criteria, stances, and 71 contrastive anchors for diffusion/flow-matching, video generation, 3DGS/NeRF synthesis, interactive world models, and perceptual vs. geometric fidelity.",
+  "summary": "Distilled v2.1 high-precision multi-conference review criteria (20 criteria, 74 contrastive anchors) covering 3D geometric consistency, complete long-video playback quality, fair NFE/CFG sweeps, multi-view pose leakage, and rollout stability.",
   "domains": [
     "diffusion",
     "flow-matching",
@@ -13,12 +13,12 @@
     "controllable-synthesis"
   ],
   "stats": {
-    "nodes": 117,
-    "edges": 101,
-    "concepts": 18,
+    "nodes": 118,
+    "edges": 94,
+    "concepts": 20,
     "stances": 4,
-    "criteria": 24,
-    "anchors": 71,
+    "criteria": 20,
+    "anchors": 74,
     "mustBlock": 0
   },
   "files": [

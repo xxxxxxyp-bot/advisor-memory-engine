@@ -1,8 +1,8 @@
 {
   "id": "theory-interpretability",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "name": "Learning Theory & Mechanistic Interpretability",
-  "summary": "Distilled v2 multi-conference review criteria, stances, and 69 contrastive anchors for mechanistic interpretability, sparse autoencoders, causal circuits, generalization bounds, and optimization theory.",
+  "summary": "Distilled v2.1 high-precision multi-conference review criteria (22 criteria, 76 contrastive anchors) covering non-vacuous PAC/generalization certificates, assumption verification, causal activation patching vs probing, and SAE null-baseline controls.",
   "domains": [
     "mechanistic-interpretability",
     "sparse-autoencoders",
@@ -12,12 +12,12 @@
     "optimization-theory"
   ],
   "stats": {
-    "nodes": 115,
+    "nodes": 121,
     "edges": 98,
     "concepts": 19,
     "stances": 4,
-    "criteria": 23,
-    "anchors": 69,
+    "criteria": 22,
+    "anchors": 76,
     "mustBlock": 0
   },
   "files": [

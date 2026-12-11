@@ -7,6 +7,7 @@ const { MemoryEngine } = require('../src/engine');
 const { ReviewWorkspace } = require('../src/review_workspace');
 const packs = require('../src/packs');
 const pythonEnv = require('../src/python_env');
+const retrieval = require('../src/retrieve');
 
 function pythonBin() {
   const found = pythonEnv.findWorkingPython();
@@ -47,7 +48,7 @@ describe('Conversational DSH Agent setup & history auto-discovery', () => {
     assert.equal(listed.currentStatus.totalNodes, 0);
     assert.equal(listed.packs.length, 6);
     const rob = listed.packs.find(p => p.id === 'robotics-embodied-ai');
-    assert.ok(rob && rob.criteriaCatalog.length === 25);
+    assert.ok(rob && rob.criteriaCatalog.length === 22);
 
     const pickedId = rob.criteriaCatalog[0].id;
     const partial = await packs.installPack({
@@ -68,7 +69,7 @@ describe('Conversational DSH Agent setup & history auto-discovery', () => {
     // Subsequent full pack install merges remaining nodes idempotently without duplicating already installed nodes
     const full = await packs.installPack({ store: engine.store, packId: 'robotics-embodied-ai' });
     assert.equal(full.totalNodes, 124);
-    assert.equal(full.totalEdges, 107);
+    assert.equal(full.totalEdges, 102);
     assert.equal(engine.store.allNodes().filter(n => n.nodeType === 'criterion' && n.severity === 'MUST_BLOCK').length, 0);
 
     // Every registered domain pack loads cleanly with 0 orphan edges and 0 MUST_BLOCK
@@ -162,7 +163,7 @@ describe('Conversational DSH Agent setup & history auto-discovery', () => {
 
     const installed = await tools.get('advisor_install_pack').execute({
       packId: 'robotics-embodied-ai',
-      includeKeywords: ['baseline'],
+      includeKeywords: ['sim-to-real'],
       noDemo: true
     });
     assert.equal(installed.ok, true);
@@ -187,4 +188,92 @@ describe('Conversational DSH Agent setup & history auto-discovery', () => {
     assert.equal(cliDiag.pythonReady, true);
     assert.ok(cliDiag.pymupdfVersion);
   });
+
+  it('composes multiple packs without ID collisions and routes criteria via offline BM25 Top-K', () => withDir(async dir => {
+    const engine = await MemoryEngine.open({ dir, retrieval: { recallAllActive: true, reviewTopK: 5 } });
+    const first = await packs.installPack({ store: engine.store, packId: 'ai-systems-kernels', noDemo: true });
+    assert.equal(first.ok, true);
+    const second = await packs.installPack({ store: engine.store, packId: 'robotics-embodied-ai', noDemo: true });
+    assert.equal(second.ok, true);
+
+    const allCriteria = engine.store.allNodes().filter(n => n.nodeType === 'criterion' && n.status === 'active');
+    assert.equal(allCriteria.length, 42);
+    for (const e of engine.store.allEdges()) {
+      assert.ok(engine.store.nodes.has(e.sourceId) && engine.store.nodes.has(e.targetId), 'No orphan edge across multi-pack merge');
+    }
+
+    // Re-installing the second pack stays idempotent
+    const repeat = await packs.installPack({ store: engine.store, packId: 'robotics-embodied-ai', noDemo: true });
+    assert.equal(repeat.addedNodes, 0);
+    assert.equal(engine.store.allNodes().filter(n => n.nodeType === 'criterion').length, 42);
+
+    // Offline BM25 Top-K routing: systems query vs robotics query
+    const sysRes = await engine.recallReview('CUDA FlashAttention KV-cache kernel throughput latency');
+    assert.equal(sysRes.cards.length, 5);
+    const sysMatched = sysRes.cards.filter(c => c.criterion.metadata?.sub_domains?.includes('ai_systems_kernels')).length;
+    assert.ok(sysMatched >= 3, `Expected >= 3 ai_systems_kernels criteria, got ${sysMatched}`);
+
+    const robRes = await engine.recallReview('tactile dexterous grasping sim-to-real robot manipulation');
+    assert.equal(robRes.cards.length, 5);
+    const robMatched = robRes.cards.filter(c => c.criterion.metadata?.sub_domains?.includes('robotics_embodied_ai')).length;
+    assert.ok(robMatched >= 3, `Expected >= 3 robotics_embodied_ai criteria, got ${robMatched}`);
+
+    // Bilingual CJK 2-gram tokenization + guaranteed MUST_BLOCK preservation
+    const zhTokens = retrieval.tokenizeLexical('基线对比与消融实验 CUDA');
+    assert.ok(zhTokens.includes('基线') && zhTokens.includes('对比') && zhTokens.includes('消融') && zhTokens.includes('cuda'));
+
+    const prop = engine.proposeEvolution({
+      action: 'adopt',
+      draftCriterion: {
+        content: '必须报告硬件校准误差',
+        severity: 'MUST_BLOCK',
+        triggerCondition: '缺少真实传感器校准偏差验证',
+        passCondition: '提供闭环传感器校准曲线'
+      },
+      evidenceEpisode: {
+        doc_id: 'calib-doc',
+        verdict: 'BLOCK',
+        manuscriptExcerpt: 'Sensor calibration table omitted.',
+        reviewComment: 'Missing hardware calibration verification.'
+      }
+    });
+    engine.approveProposal(prop.id);
+
+    const unrelated = await engine.recallReview('completely unrelated abstract category theory', { reviewTopK: 3 });
+    assert.equal(unrelated.cards.length, 3);
+    assert.equal(unrelated.cards[0].criterion.severity, 'MUST_BLOCK');
+    assert.equal(unrelated.cards[0].criterion.content, '必须报告硬件校准误差');
+  }));
+
+  it('wires reviewTopK config default and advisor_recall topK override in host.mjs', () => withDir(async dir => {
+    const { resolveConfig } = await import('../../dsh/config.mjs');
+    assert.equal(resolveConfig({}).reviewTopK, 6);
+    assert.equal(resolveConfig({ reviewTopK: 5 }).reviewTopK, 5);
+
+    const { apply } = await import('../../dsh/host.mjs');
+    const tools = new Map();
+    const agent = { id: 'a', ctx: { inject: (_, cb) => cb({ on() {}, systemPrompt: { section() {} } }) } };
+    const ctx = {
+      agents: { list: () => [agent] },
+      on() {},
+      inject: (_, f) => f(ctx),
+      effect: f => f(),
+      tools: { register: t => tools.set(t.name, t) },
+      webServer: { register() {} },
+      get: () => ({ currentSelection: () => ({ provider: 'test', model: 'm' }) })
+    };
+    apply(ctx, { dataDir: dir, reviewTopK: 6 });
+
+    await tools.get('advisor_install_pack').execute({ packId: 'ai-systems-kernels', noDemo: true });
+    await tools.get('advisor_install_pack').execute({ packId: 'robotics-embodied-ai', noDemo: true });
+
+    const defRecall = await tools.get('advisor_recall').execute({ query: 'CUDA kernel throughput KV-cache latency' });
+    assert.equal(defRecall.cards.length, 6);
+
+    const smallRecall = await tools.get('advisor_recall').execute({ query: 'robot tactile manipulation', topK: 3 });
+    assert.equal(smallRecall.cards.length, 3);
+
+    const allRecall = await tools.get('advisor_recall').execute({ query: 'robot tactile manipulation', topK: 0 });
+    assert.equal(allRecall.cards.length, 42);
+  }));
 });

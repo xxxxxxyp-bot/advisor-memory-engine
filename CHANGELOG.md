@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.1 (2026-12-11)
+
+- **全学科 6 大科研领域包升级至 `v2.1.0` 高特异度精炼版**：
+  - 剔除跨学科泛化套话，强制覆盖各方向核心技术失效机制：[`robotics-embodied-ai`](packs/robotics-embodied-ai/pack.json)（124 节点 / 102 边 / 22 判据 / 79 锚点）、[`llm-reasoning`](packs/llm-reasoning/pack.json)（115 / 94 / 22 / 69）、[`vision-multimodal`](packs/vision-multimodal/pack.json)（108 / 84 / 21 / 63）、[`ai-systems-kernels`](packs/ai-systems-kernels/pack.json)（113 / 90 / 20 / 69）、[`generative-world-models`](packs/generative-world-models/pack.json)（118 / 94 / 20 / 74）、[`theory-interpretability`](packs/theory-interpretability/pack.json)（121 / 98 / 22 / 76），合计 **699 节点、562 条边、127 条高特异度判据、430 个对比锚点**（`0` `MUST_BLOCK`、`0` 留出集泄漏）。
+- **零依赖双语 BM25 Top-K 检索引擎（`reviewTopK: 6`）与多包合并防冲突**：
+  - `engine/src/retrieve.js` 新增中英双语（ASCII 词元 + 中文 2-gram）BM25 判据排序与语义混合打分，永远置顶保留导师私有的 `MUST_BLOCK` 红线；默认按 `reviewTopK: 6` 为当前稿件精准路由最相关判据（`advisor_recall` 也支持按次传 `topK` 覆盖）。
+  - `engine/src/packs.js` 修复多包同库合并时的跨包 ID 碰撞问题，支持无损叠加多个领域包且保持单包重装幂等。
+
 ## 1.4.0 (2026-12-10)
 
 - **全学科 6 大科研领域记忆包齐发（`v2.0.0` 多会议 + 拒稿平衡 + Pre-AI 蒸馏口径）**：

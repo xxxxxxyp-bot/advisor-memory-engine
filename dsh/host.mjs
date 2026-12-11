@@ -145,7 +145,7 @@ export function apply(ctx, rawConfig) {
   const provider = semantic
     ? core.providers.openai({baseUrl:process.env.MEM_BASE_URL, embedModel:process.env.MEM_EMBED_MODEL,
         apiKey:process.env.MEM_API_KEY}) : core.providers.offline();
-  const engine = new core.MemoryEngine({store, provider, retrieval:{recallAllActive:!semantic}});
+  const engine = new core.MemoryEngine({store, provider, retrieval:{recallAllActive:!semantic, reviewTopK:config.reviewTopK}});
   function log(event, fields = {}) {
     if (!config.debugLog) return;
     try {
@@ -176,12 +176,16 @@ export function apply(ctx, rawConfig) {
     if (prompts.has(agent.id)) return;
     prompts.set(agent.id, agent.ctx.inject(['systemPrompt'], scope => {
       scope.systemPrompt.section({name:'advisor:memory', order:100, interpolate:false,
-        text:() => !semantic ? cached(agent.id, () => format(retrieval.reviewCards(store))) : ''});
+        text:() => !semantic ? cached(agent.id, () => format(retrieval.reviewCards(
+          store,
+          turns.get(agent.id)?.query || '',
+          {recallAllActive:true, reviewTopK:config.reviewTopK}
+        ))) : ''});
       if (semantic) scope.on('system-prompt/assemble', async (_assembly, context, next) => {
         const assembly = await next();
         if (context.scope?.id && context.scope.id !== agent.id) return assembly;
         const section = assembly.sections.find(s => s.name === 'advisor:memory');
-        if (section) section.text = await cached(agent.id, () => engine.recallReview(turns.get(agent.id)?.query)
+        if (section) section.text = await cached(agent.id, () => engine.recallReview(turns.get(agent.id)?.query, {reviewTopK:config.reviewTopK})
           .then(format).catch(() => {
             log('semantic_recall_failed');
             return format(retrieval.reviewCards(store));
@@ -285,7 +289,10 @@ export function apply(ctx, rawConfig) {
     }
   };
   const operations = {
-    advisor_recall: [{query:{type:'string'}}, ['query'], a => engine.recallReview(a.query)],
+    advisor_recall: [{
+      query:{type:'string'},
+      topK:{type:'number', description:'可选：最多返回前 K 条最相关判据（默认使用 reviewTopK，传 0 返回全部）'}
+    }, ['query'], a => engine.recallReview(a.query, a.topK !== undefined ? {reviewTopK:a.topK} : {})],
     advisor_propose: [{action:{type:'string'},targetCriterionId:{type:'string'},draftCriterion:{type:'object',
         properties:{content:{type:'string'},severity:{type:'string',enum:['MUST_BLOCK','SHOULD_RAISE','TIER2_RADAR','IGNORE']},
           triggerCondition:{type:'string'},passCondition:{type:'string'},groundedIn:{type:'array',items:{type:'object'}}},

@@ -1,8 +1,8 @@
 {
   "id": "robotics-embodied-ai",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "name": "Robotics, Embodied AI & Tactile Manipulation",
-  "summary": "Distilled v2 multi-conference (ICLR/NeurIPS/CoRL/ICML/TMLR) review criteria, stances, and 75 contrastive anchors for robotics, tactile sensing, sim-to-real transfer, physical deployment, and VLA manipulation.",
+  "summary": "Distilled v2.1 high-precision multi-conference review criteria (22 criteria, 79 contrastive anchors) covering deployed-observation sourcing, hardware latency/tactile calibration, real-robot statistical rigor, sim-to-real transfer, and VLA manipulation.",
   "domains": [
     "robotics",
     "embodied-ai",
@@ -14,11 +14,11 @@
   ],
   "stats": {
     "nodes": 124,
-    "edges": 107,
-    "concepts": 20,
+    "edges": 102,
+    "concepts": 19,
     "stances": 4,
-    "criteria": 25,
-    "anchors": 75,
+    "criteria": 22,
+    "anchors": 79,
     "mustBlock": 0
   },
   "files": [

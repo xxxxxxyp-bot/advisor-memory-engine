@@ -10,7 +10,7 @@
 
 ```yaml
 project: advisor-memory-engine
-version: 1.4.0
+version: 1.4.1
 repository: https://github.com/xxxxxxyp-bot/advisor-memory-engine
 license: MIT
 runtime:
@@ -64,7 +64,7 @@ Agents operating or modifying this codebase MUST respect these invariants:
 advisor-memory-engine/
 ├── OnlyForAI.md                  # THIS FILE: machine-facing identity, spec & playbooks
 ├── AGENT_INSTALL.md              # Human+Agent conversational onboarding script
-├── package.json                  # ESM pkg ("advisor-memory-engine" v1.4.0, "dsh-plugin" keyword), zero runtime deps, runs postinstall Python check/setup
+├── package.json                  # ESM pkg ("advisor-memory-engine" v1.4.1, "dsh-plugin" keyword), zero runtime deps, runs postinstall Python check/setup
 ├── cordis.patch.yml              # Default Cordis plugin config block (id: advisor-memory)
 ├── dsh/
 │   ├── host.mjs                  # Cordis entry (apply): registers 9 advisor_* tools, hooks systemPrompt & turn-stopping, mounts viewerRoutes
@@ -88,7 +88,7 @@ advisor-memory-engine/
 │   ├── pdf-review.js             # High-DPI trackpad pinch-zoom PDF workspace, visible fallback diagnostics, SVG leader lines
 │   └── styles.css
 ├── packs/
-│   ├── registry.json             # Index of 6 v2.0.0 domain anchor packs (710 nodes, 603 edges, 143 criteria, 426 anchors, 0 MUST_BLOCK)
+│   ├── registry.json             # Index of 6 v2.1.0 high-precision domain anchor packs (699 nodes, 562 edges, 127 criteria, 430 anchors, 0 MUST_BLOCK)
 │   └── <packId>/                 # robotics-embodied-ai, llm-reasoning, vision-multimodal, ai-systems-kernels, generative-world-models, theory-interpretability
 ├── pdf-ingestor/                 # Isolated Python extractor package (+ unittests)
 └── bin/
@@ -139,7 +139,7 @@ advisor-memory-engine/
 When a user says *"install advisor-memory"*, *"configure my review preferences"*, or *"import my past annotated papers"*:
 1. **Inspect State**: Call `advisor_list_packs()` with `{}`. Check `packs` list, current `store` counts (`nodes`, `edges`, `proposals`), and `python` environment status.
 2. **Consult User Briefly** (do not guess domain or destructive flags):
-   - Show available domain packs (6 `v2.0.0` packs totaling 143 criteria, 426 anchors, 710 nodes, 603 edges across `robotics-embodied-ai`, `llm-reasoning`, `vision-multimodal`, `ai-systems-kernels`, `generative-world-models`, `theory-interpretability`).
+   - Show available domain packs (6 `v2.1.0` high-precision packs totaling 127 criteria, 430 anchors, 699 nodes, 562 edges across `robotics-embodied-ai`, `llm-reasoning`, `vision-multimodal`, `ai-systems-kernels`, `generative-world-models`, `theory-interpretability`).
    - Ask if they want: (a) full domain pack, (b) filtered subset by keywords/criteria IDs, or (c) clean empty start (`mode: 'empty'`). Also ask if they want to hide demo papers (`noDemo: true`) and install Python support (`setupPython: true`) if missing.
 3. **Install / Configure**:
    - Example (robotics partial subset for a real advisor):
@@ -181,7 +181,7 @@ When a user says *"install advisor-memory"*, *"configure my review preferences"*
 | `advisor_discover_history` | `rootPath` | `maxFiles` (default `80`) | Recursively scan folder for annotated PDFs, paired clean PDFs & text reviews (skipping plain PDFs) |
 | `advisor_ingest_pdf` | *(none — pass `inputPath` or `inputPaths`)* | `inputPath`, `inputPaths`, `cleanPdf`, `reviewText`, `detectFlattened` (default `true`), `privacyMode` (`standard\|redact_excerpts`), `maxCropsPerDoc` (default `30`), `dryRun` | Extract Mac PDF annotations + diff highlights + text into `PENDING` preference proposals |
 | `advisor_audit_pdf` | `inputPath` | `minFontPt` (default `7.2`), `nearDupHamming` (default `6`) | Deterministic check for cross-page image dHash duplicates, tiny vector fonts, density & pacing |
-| `advisor_recall` | `query` | — | Retrieve active advisor criteria & contrast anchors formatted for review |
+| `advisor_recall` | `query` | `topK` (optional override; `0` = all) | Retrieve top active advisor criteria & contrast anchors via offline bilingual BM25 / hybrid scoring |
 | `advisor_propose` | `action`, `draftCriterion` | `targetCriterionId`, `evidenceEpisode` | Submit a `PENDING` evolution proposal (`MUST_BLOCK\|SHOULD_RAISE\|TIER2_RADAR\|IGNORE`) |
 | `advisor_decide_proposal` | `id`, `approve` (`boolean`) | — | Approve (mutating graph + clearing render cache) or reject a `PENDING` proposal |
 | `advisor_export_pdf` | *(none)* | `paperId`, `title`, `outputPath` | Stamp uniform `Advisor` highlights + sticky notes onto PDF and save to `outputPath` or `~/Downloads` |
@@ -206,7 +206,7 @@ When a user says *"install advisor-memory"*, *"configure my review preferences"*
 - Python ingestor tests (use isolated `.venv`): `<venv>/bin/python -m unittest discover -s pdf-ingestor/tests -v`.
 
 ### Cordis Config (`cordis.patch.yml` & `dsh/config.mjs` `CONFIG_SPEC`)
-- `enabled` (`true`), `dataDir` (`""` -> `~/.dsh/advisor-memory`), `recallAllActive` (`true`; set `false` + `MEM_BASE_URL` + `MEM_EMBED_MODEL` [+ `MEM_API_KEY`] for semantic vector recall), `reviewMode` (`false`), `debugLog` (`false`), `taskTimeoutMs` (`120000`; ingest/VLM auto-extends to `>= 240000`), `budgetTokens` (`0`), `reasoningEffort` (`"off"`), `provider` (`""`), `model` (`""`).
+- `enabled` (`true`), `dataDir` (`""` -> `~/.dsh/advisor-memory`), `recallAllActive` (`true`; set `false` + `MEM_BASE_URL` + `MEM_EMBED_MODEL` [+ `MEM_API_KEY`] for semantic vector recall), `reviewTopK` (`6`, `0` = unlimited offline bilingual BM25 Top-K routing preserving all `MUST_BLOCK` rules), `reviewMode` (`false`), `debugLog` (`false`), `taskTimeoutMs` (`120000`; ingest/VLM auto-extends to `>= 240000`), `budgetTokens` (`0`), `reasoningEffort` (`"off"`), `provider` (`""`), `model` (`""`).
 
 ---
 

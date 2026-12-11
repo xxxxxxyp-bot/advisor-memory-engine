@@ -223,15 +223,36 @@ async function installPack({
       fs.mkdirSync(store.dir, { recursive: true });
     }
 
+    const hasForeignCollision =
+      subset.nodes.some(n => {
+        const cur = store.nodes.get(n.id);
+        return cur && (cur.nodeType !== n.nodeType || cur.content !== n.content);
+      }) ||
+      store.allNodes().some(cur => cur.metadata?.packId && cur.metadata.packId !== packId);
+
+    const mapId = id => (hasForeignCollision && !String(id).startsWith(`${packId}::`) ? `${packId}::${id}` : id);
+
     for (const node of subset.nodes) {
-      if (!store.nodes.has(node.id)) {
-        store.putNode(node);
+      const mappedId = mapId(node.id);
+      if (!store.nodes.has(mappedId)) {
+        const mappedNode = {
+          ...node,
+          id: mappedId,
+          metadata: { ...(node.metadata || {}), packId }
+        };
+        store.putNode(mappedNode);
         addedNodes++;
       }
     }
     for (const edge of subset.edges) {
-      if (!store.edges.has(edge.id) && store.nodes.has(edge.sourceId) && store.nodes.has(edge.targetId)) {
-        store.putEdge(edge);
+      const mappedEdge = {
+        ...edge,
+        id: mapId(edge.id),
+        sourceId: mapId(edge.sourceId),
+        targetId: mapId(edge.targetId)
+      };
+      if (!store.edges.has(mappedEdge.id) && store.nodes.has(mappedEdge.sourceId) && store.nodes.has(mappedEdge.targetId)) {
+        store.putEdge(mappedEdge);
         addedEdges++;
       }
     }

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "engine": "advisor-memory-engine",
-  "createdAt": 1796737739452,
+  "createdAt": 1796957468627,
   "counters": {
-    "compiledFrom": "/data/advisor-corpus/distill_work/v2/llm-reasoning/stage_b_taxonomy.json",
+    "compiledFrom": "/data/advisor-corpus/distill_work/v2/llm-reasoning/stage_b_taxonomy_v21.json",
     "mode": "direct",
     "ablation": "full_contrastive",
     "layer": "all"

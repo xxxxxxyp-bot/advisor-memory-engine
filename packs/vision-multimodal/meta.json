@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "engine": "advisor-memory-engine",
-  "createdAt": 1796740288810,
+  "createdAt": 1796959131988,
   "counters": {
-    "compiledFrom": "/data/advisor-corpus/distill_work/v2/vision-multimodal/stage_b_taxonomy.json",
+    "compiledFrom": "/data/advisor-corpus/distill_work/v2/vision-multimodal/stage_b_taxonomy_v21.json",
     "mode": "direct",
     "ablation": "full_contrastive",
     "layer": "all"

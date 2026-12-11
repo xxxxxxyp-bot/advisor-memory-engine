@@ -3,6 +3,7 @@ export const CONFIG_SPEC = [
   {key:'provider', type:'string', default:''},
   {key:'model', type:'string', default:''},
   {key:'recallAllActive', type:'boolean', default:true},
+  {key:'reviewTopK', type:'number', default:6, min:0, max:100},
   {key:'reviewMode', type:'boolean', default:false},
   {key:'debugLog', type:'boolean', default:false},
   {key:'taskTimeoutMs', type:'number', default:120000, min:1},

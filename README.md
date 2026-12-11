@@ -10,8 +10,8 @@
 ## 核心特性
 
 1. **DSH 对话驱动的一站式配置（全程交给 Agent）**
-   - **`advisor_list_packs`**：列出全部 6 个可选科研领域包（Packages：`robotics-embodied-ai`、`llm-reasoning`、`vision-multimodal`、`ai-systems-kernels`、`generative-world-models`、`theory-interpretability`，合计 143 条判据、426 个对比锚点、0 `MUST_BLOCK`），以及当前记忆库 / Python PDF 环境状态。
-   - **`advisor_install_pack`**：支持全量挂载领域包、按 **`includeCriteriaIds` / `includeKeywords` 精准筛选引入部分判据及其闭合正反锚点**、初始化纯空白记忆库（`mode: "empty"`）、清理示例论文（`clearDemoPapers`）与自动安装 Python 环境（`setupPython`），**修改实时热生效，无需重启 DSH**。
+   - **`advisor_list_packs`**：列出全部 6 个可选科研领域包（Packages `v2.1.0`：`robotics-embodied-ai`、`llm-reasoning`、`vision-multimodal`、`ai-systems-kernels`、`generative-world-models`、`theory-interpretability`，合计 127 条高特异度判据、430 个对比锚点、0 `MUST_BLOCK`），以及当前记忆库 / Python PDF 环境状态。
+   - **`advisor_install_pack`**：支持全量或多包无冲突叠加挂载领域包、按 **`includeCriteriaIds` / `includeKeywords` 精准筛选引入部分判据及其闭合正反锚点**、初始化纯空白记忆库（`mode: "empty"`）、清理示例论文（`clearDemoPapers`）与自动安装 Python 环境（`setupPython`），**修改实时热生效，无需重启 DSH**；运行时通过零依赖双语 BM25 Top-K 检索（默认 `reviewTopK: 6`，始终保留 `MUST_BLOCK`）精准匹配当前稿件判据。
    - **`advisor_discover_history`**：离线递归扫描用户提供的历史文件夹，自动甄别含批注/手写画笔的 PDF 与配套审稿文本（跳过纯空白 PDF），返回推荐导入列表。
 2. **Pre-Agent 历史工作数据无缝冷启动（`advisor_ingest_pdf` + `advisor_propose`）**
    - 直接接收 `advisor_discover_history` 选出的 `inputPaths` 列表，或单个目录/文件；支持 macOS 预览高亮/便签、Apple Pencil / GoodNotes 扁平化笔迹裁切、空白原稿差分（`cleanPdf`）以及历史 `.review.md`/`.review.txt`（`reviewText`）。
@@ -49,7 +49,7 @@ Agent 会自动串联调用 `advisor_list_packs` → `advisor_install_pack` → 
 | `advisor_discover_history` | 离线递归扫描历史文件夹，自动筛选含批注 PDF 与历史审稿文本 |
 | `advisor_ingest_pdf` | 对单文件、目录或 `inputPaths` 自动筛选结果抽取个人审稿规则提案 |
 | `advisor_audit_pdf` | 审前确定性自检（跨页重图、微小矢量字号、多子图密度、章节篇幅失衡） |
-| `advisor_recall` | 召回匹配当前稿件的活跃判据与正反对比锚点 |
+| `advisor_recall` | 离线双语 BM25 / 语义混合召回匹配当前稿件的 Top-K 活跃判据（支持 `topK`）与对比锚点 |
 | `advisor_propose` | 从纯文本审稿信或实时对话反馈提炼演化提案 |
 | `advisor_decide_proposal` | 批准或驳回待审提案 |
 | `advisor_export_pdf` | 导出统一导师样式（`Advisor`）的原生批注 PDF |

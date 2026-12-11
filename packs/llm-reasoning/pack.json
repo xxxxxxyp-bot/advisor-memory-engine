@@ -1,8 +1,8 @@
 {
   "id": "llm-reasoning",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "name": "Large Language Models, Reasoning & Alignment",
-  "summary": "Distilled v2 multi-conference review criteria, stances, and 70 contrastive anchors for LLM reasoning, RLHF/DPO alignment, agentic tool use, RAG, long-context evaluation, and contamination controls.",
+  "summary": "Distilled v2.1 high-precision multi-conference review criteria (22 criteria, 69 contrastive anchors) covering pass@k vs single-draw accuracy, test-time compute parity, benchmark contamination, reward/judge bias, RAG retrieval, and agent execution.",
   "domains": [
     "llm",
     "reasoning",
@@ -14,12 +14,12 @@
     "long-context"
   ],
   "stats": {
-    "nodes": 117,
-    "edges": 99,
+    "nodes": 115,
+    "edges": 94,
     "concepts": 20,
     "stances": 4,
-    "criteria": 23,
-    "anchors": 70,
+    "criteria": 22,
+    "anchors": 69,
     "mustBlock": 0
   },
   "files": [
