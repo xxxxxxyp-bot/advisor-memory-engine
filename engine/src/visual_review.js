@@ -173,7 +173,7 @@ async function integrateVision({vision,getImage,callLlm,ask,blocks,manuscript,re
     const answer=replies.get(index),id=records.size;
     const refs=[...new Set([row.anchor,...answerRefs(answer)].filter(ref=>blocks.has(ref)))];
     const record={id,source:'visual',visualId:evidence.id,issue:row.issue,anchor:row.anchor,refs,
-      reason:answer.answer,answerAudit:[{request:row.action,...answer}]};
+      reason:answer.auditError || answer.answer,answerAudit:[{request:row.action,...answer}]};
     records.set(id,record);
     log.decisionId=id;
     if(!answer.verified) {record.status='unverified';continue;}

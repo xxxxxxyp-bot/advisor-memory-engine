@@ -232,6 +232,8 @@ class ReviewWorkspace {
     return this.update(id,p=>{
       if(p.updatedAt!==paper.updatedAt) throw Error('Paper changed during review. Reload and retry.');
       if(p.status!=='todo' && !force) throw Error('Already reviewed');
+      if(force && !generated.length && coverage.incompleteRequests && p.annotations.some(a=>a.source==='ai'))
+        throw Error('The reviewer returned incomplete replies after retry. No new comments were verified. Previous annotations were preserved. Please re-run Auto Review.');
       const keptManual=force?p.annotations.filter(a=>a.source==='manual'):[];
       p.annotations=[...keptManual,...generated];
       p.reviewCoverage=coverage;

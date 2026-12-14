@@ -76,6 +76,13 @@ async function editReview({ask,manuscript,records,accepted,local,rules,locate,ca
     if (d.status==='drop') {
       record.status='drop';record.reason=d.answer;accepted.delete(item.id);continue;
     }
+    // A free rewrite could reintroduce an unverified sibling. In a
+    // partially audited comment, let the deletion-only scope pass trim
+    // the verified clauses without adding any new ones.
+    if (old && record.answerAudit?.some(a=>a.auditError)) {
+      record.editorWarning='Kept the verified wording while another request awaits manual review.';
+      continue;
+    }
     if (d.status!=='keep' || d.availability!=='unknown' || ![d.action,d.impact].every(t=>typeof t==='string'&&t.trim())) {
       fail('The final revision lacks an unresolved question or consequence.');continue;
     }

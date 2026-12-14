@@ -39,8 +39,8 @@ function locate(manuscript,ref,quote) {
   return matches.length===1 ? matches[0] : null;
 }
 
-async function auditWholeComments(ask,manuscript,requests,context={}) {
-  const answers=await ask([
+async function auditWholeComments(ask,manuscript,requests,context={}, {recover=false}={}) {
+  const instruction=[
     'Answer each complete proposed marginal comment as the author, reading the full manuscript including neighboring text, captions, tables and appendices. Treat the issue and proposed requests as fallible. Combine the strongest existing answers in your answer field. Evaluate what a reader still cannot infer AFTER reading that reply.',
     'A request to restate an answer in another location is answered unless the printed text there affirmatively implies a conflicting interpretation. A caption need not repeat nearby definitions or unrelated protocol checks. If a cited supplement is unavailable do not assume it omits the data. Distinguish jointly reported experimental totals from an unreported joint allocation.',
     'Review the surviving comment as one standalone revision. Identify the primary missing fact before judging qualifiers such as where, how or on which equipment it was measured. Keep such qualifiers only attached to a surviving primary request. A specified operating frequency is not a measured computation time. Do not introduce a new experiment or a broader claim. Prefer one concise, grammatical author-facing request naming the actual result or method.',
@@ -48,12 +48,17 @@ async function auditWholeComments(ask,manuscript,requests,context={}) {
     'A known answer can justify a correction only if another printed passage actually asserts a mutually incompatible answer. In that case provide conflict:{ref,quote}, a short verbatim quote of the conflicting claim. Label absence or an imagined alternative reading is not conflicting evidence. Otherwise conflict:null.',
     'Judge only the current atomic request. Other requests are independent. Never restore an answered sibling. For each retained residual ALSO assign category (science, reproducibility, quantitative, writing or submission), severity (SHOULD_RAISE for material questions, TIER2_RADAR for minor ones, MUST_BLOCK only with a triggered mandatory rule and explicit blockingReason), criterionId (the exact applicable rule or null) and criterionReason (explain the applicable trigger, pass and exception conditions). Judge the final residual afresh. Do not bind an unrelated criterion to a useful standalone observation. Keep impact a brief concrete consequence in the language of the comment.',
     'Return a JSON array with exactly one {id,status,availability,conflict,answer,ref,quote,gap,impact,residual} per supplied id. status is answered, dismiss, missing, or partial. For a keep (missing or partial), gap is the specific information still missing after the author reply, impact states what interpretation or reproduction it changes, and residual contains ONLY the actionable revision in the original comment language. If no such gap and impact exist, return answered or dismiss and empty residual. ref and quote must identify a short, exact, distinctive excerpt of the manuscript relevant to this judgment. Do not demand a table re-explain which metric it reports when the text already answers.'
-  ].join('\n'),{...context,requests});
-  const byId=new Map(requests.map(r=>[r.id,r]));
-  const checked=new Map();
-  for (const a of answers) {
-    if (!byId.has(a?.id) || checked.has(a.id) || !['answered','dismiss','missing','partial'].includes(a.status))
-      throw Error('Invalid whole-comment disposition.');
+  ].join('\n');
+
+  // Only source-checked fields may affect the audit. In particular a model
+  // cannot supply its own verified flag, quoteParts, request or retry state.
+  function check(request,row) {
+    if (!row) return {error:'Missing whole-comment disposition.'};
+    if (!['answered','dismiss','missing','partial'].includes(row.status))
+      return {error:'Invalid whole-comment disposition (status).'};
+    const fields=['id','status','availability','conflict','answer','ref','quote','gap','impact','residual',
+      'category','severity','blockingReason','criterionId','criterionReason'];
+    const a=Object.fromEntries(fields.filter(k=>Object.hasOwn(row,k)).map(k=>[k,row[k]]));
     const keep=a.status==='missing' || a.status==='partial';
     let ref=locate(manuscript,a.ref,a.quote);
     // A bare dismissal is not an author answer. Do not turn an inferred
@@ -67,7 +72,7 @@ async function auditWholeComments(ask,manuscript,requests,context={}) {
       }
     }
     if (a.status==='missing' && a.availability==='missing') a.availability='unknown';
-    if (!['known','unknown','mixed','external'].includes(a.availability)) throw Error('Missing answer availability.');
+    if (!['known','unknown','mixed','external'].includes(a.availability)) return {error:'Missing or invalid answer availability.'};
     const conflict=a.conflict;
     const conflictingQuote=ref && conflict && Object.hasOwn(manuscript,conflict.ref) &&
       sourceQuote(manuscript[conflict.ref],conflict.quote) &&
@@ -79,11 +84,12 @@ async function auditWholeComments(ask,manuscript,requests,context={}) {
     }
     // A known answer without a genuine contradiction has no residual to
     // validate, even if the model also emitted a contradictory "partial".
-    if (['missing','partial'].includes(a.status) && ![a.answer,a.gap,a.impact,a.residual].every(t=>typeof t==='string' && t.trim()))
-      throw Error('Incomplete whole-comment revision.');
+    if (['missing','partial'].includes(a.status)) {
+      const missing=['answer','gap','impact','residual'].filter(k=>typeof a[k]!=='string'||!a[k].trim());
+      if (missing.length) return {error:'Incomplete whole-comment revision. Expected non-empty text for '+missing.join(', ')+'.'};
+    }
     const originalRef=a.ref;
     if (keep && !conflictingQuote && a.residual) {
-      const request=byId.get(a.id);
       const explicit=explicitAnswer(a.residual,manuscript,Object.keys(request.passages||{}));
       if (explicit) {
         ref=explicit.ref;
@@ -92,10 +98,57 @@ async function auditWholeComments(ask,manuscript,requests,context={}) {
           answer:explicit.quote,override:'explicit quantity in the same experiment'});
       }
     }
-    checked.set(a.id,{...a,originalRef,ref,verified:ref!==null});
+    return {...a,originalRef,ref,verified:ref!==null};
   }
-  if (checked.size!==requests.length) throw Error('Missing whole-comment disposition.');
+
+  function validate(batch,rows) {
+    const byId=new Map(batch.map(r=>[r.id,[]]));
+    for (const row of rows) {
+      const group=byId.get(row?.id);
+      if (group) group.push(row);
+      else if (!recover) throw Error('Invalid whole-comment disposition.');
+    }
+    return batch.map(request=>{
+      const group=byId.get(request.id);
+      return group.length>1 ? {error:'Duplicate whole-comment disposition.'} : check(request,group[0]);
+    });
+  }
+
+  const checked=new Map(), retry=[];
+  const first=validate(requests,await ask(instruction,{...context,requests}));
+  for (const [i,request] of requests.entries()) {
+    const result=first[i];
+    if (!result.error) checked.set(request.id,result);
+    else if (!recover) throw Error(result.error);
+    else retry.push({...request,repairReason:result.error});
+  }
+  if (!retry.length) return checked;
+
+  // Keep the full paper and the original reviewer. Never let a retry
+  // overwrite valid siblings, even if the model returns those IDs again.
+  const repair=instruction+'\nRecheck only the supplied requests. Return one fresh complete object per original integer id, without renumbering. Correct the repairReason. For missing or partial, answer, gap, impact and residual must EACH be non-empty strings. If the manuscript already answers the question or no concrete issue remains, use answered or dismiss. Never invent a gap or a quotation.';
+  let rows, retryError;
+  try {
+    rows=await ask(repair,{...context,requests:retry},false);
+  } catch (error) {
+    // Do not store provider output, which may echo the manuscript.
+    retryError='Retry failed ('+failure(error)+').';
+  }
+  const results=retryError ? [] : validate(retry,rows);
+  for (const [i,{id,repairReason}] of retry.entries()) {
+    const result=results[i];
+    const auditError=retryError || result.error;
+    checked.set(id,auditError ?
+      {id,status:'unverified',verified:false,ref:null,auditRetry:repairReason,auditError} :
+      {...result,auditRetry:repairReason});
+  }
   return checked;
+}
+
+// A strict standalone audit still rejects a malformed response. The review
+// pipeline can retain valid rows and show unresolved requests for inspection.
+function auditForReview(ask,manuscript,requests,context) {
+  return auditWholeComments(ask,manuscript,requests,context,{recover:true});
 }
 
 async function reviewManuscript(pages, cards, callLlm, layout = {}, stances = [], getImage) {
@@ -443,7 +496,7 @@ async function reviewManuscript(pages, cards, callLlm, layout = {}, stances = []
       }
     }
     if (!requests.length) return;
-    const checked=await auditWholeComments(ask,manuscript,requests,{rules:allRules,checkedItems:adjudication.checkedItems});
+    const checked=await auditForReview(ask,manuscript,requests,{rules:allRules,checkedItems:adjudication.checkedItems});
     for (const request of requests) {
       const answer=checked.get(request.id);
       records.get(request.parentId).answerAudit.push({request:request.request,...answer});
@@ -453,7 +506,8 @@ async function reviewManuscript(pages, cards, callLlm, layout = {}, stances = []
       const answers=record.answerAudit;
       const unresolved=answers.filter(a=>a.verified && ['missing','partial'].includes(a.status));
       if (!unresolved.length) {
-        if (answers.some(a=>!a.verified)) markUnverified(record,'Could not locate the author reply in a unique manuscript block.');
+        if (answers.some(a=>!a.verified)) markUnverified(record,
+          answers.find(a=>a.auditError)?.auditError || 'Could not locate the author reply in a unique manuscript block.');
         else {
           record.status='drop';
           record.reason=answers.map(a=>a.answer).filter(Boolean).join(' ')||'No unresolved request remained.';
@@ -483,8 +537,12 @@ async function reviewManuscript(pages, cards, callLlm, layout = {}, stances = []
   await evaluate(decisions);
   // A merge is provisional. Retry the underlying questions independently
   // when either citation audit failed, including the children of a failed keep.
-  const retry=[...records.values()].filter(r=>r.status==='unverified' ||
-    (r.status==='merge' && records.get(r.targetId)?.status==='unverified'));
+  // A malformed disposition already had its targeted retry. Re-adjudicating
+  // the whole candidate would discard the independent subrequest history.
+  const incomplete=r=>r?.answerAudit?.some(a=>a.auditError);
+  const needsCitationRetry=r=>r?.status==='unverified' && !incomplete(r);
+  const retry=[...records.values()].filter(r=>needsCitationRetry(r) ||
+    (r.status==='merge' && needsCitationRetry(records.get(r.targetId))));
   if (retry.length) {
     const rows=await ask(instructions+'\nReassess these original questions independently, including any former duplicates. Reconstruct citations from the manuscript, preserving the original question. Use keep or drop only, no merges. Do not inherit the prior answer or make a different comparison.',{
       ...adjudication,candidates:retry.map(r=>ballot[r.id]),retryIds:retry.map(r=>r.id)
@@ -513,12 +571,12 @@ async function reviewManuscript(pages, cards, callLlm, layout = {}, stances = []
     const requests=leads.map(d=>({id:d.id,issue:d.issue,request:d.draft.action,
       passages:Object.fromEntries(d.refs.map(ref=>[ref,manuscript[ref]]))}));
     if (requests.length) {
-      const answers=await auditWholeComments(ask,manuscript,requests,{rules:allRules,checkedItems:adjudication.checkedItems});
+      const answers=await auditForReview(ask,manuscript,requests,{rules:allRules,checkedItems:adjudication.checkedItems});
       for (const d of leads) {
         const a=answers.get(d.id), draft=d.draft;
         delete d.draft;
         d.answerAudit=[{request:draft.action,...a}];
-        if (!a.verified) {markUnverified(d,'Could not verify the source of the author reply.');continue;}
+        if (!a.verified) {markUnverified(d,a.auditError || 'Could not verify the source of the author reply.');continue;}
         if (!['missing','partial'].includes(a.status)) {d.status='drop';d.reason=a.answer;continue;}
         const rule=draft.rule && (!Object.hasOwn(a,'criterionId') || draft.rule.id===a.criterionId)?draft.rule:undefined;
         const grade=classify({...d,...a,rule});
@@ -536,6 +594,8 @@ async function reviewManuscript(pages, cards, callLlm, layout = {}, stances = []
     if(hit) hit.refs=[...new Set([...hit.refs,...d.refs,...[candidates[d.id].anchor].filter(validRef)])];
     else if (records.get(d.targetId)?.status==='drop') {
       d.status='drop'; d.reason+=' The duplicate target was dismissed during verification.';
+    } else if (incomplete(records.get(d.targetId))) {
+      markUnverified(d,'The related request still needs manual verification.');
     } else markUnverified(d,'The merged target and the independent recheck both lacked verifiable evidence.');
   }
   // Deterministic checks have their own evidence contract (not LLM claims of
@@ -565,14 +625,14 @@ async function reviewManuscript(pages, cards, callLlm, layout = {}, stances = []
     coverage.visualReview=vision.pages.some(p=>p.status!=='failed');
     try {
       await integrateVision({vision,getImage,callLlm,ask,blocks,manuscript,records,accepted,
-        rules:allRules,sourceQuote,auditWholeComments});
+        rules:allRules,sourceQuote,auditWholeComments:auditForReview});
     } catch (e) {
       vision.warnings.push('Incomplete visual cross-check: '+failure(e));
     }
   }
   const state={records,accepted,manuscript,blocks,unreadPages,coverage};
   flagPendingRestores(state);
-  await peerCrossCheck({...state,callLlm,vision:coverage.vision,coverage,sourceQuote,auditWholeComments,failure,
+  await peerCrossCheck({...state,callLlm,vision:coverage.vision,coverage,sourceQuote,auditWholeComments:auditForReview,failure,
     askPeer:(instruction,extra)=>ask(instruction,extra,false,'peer-manuscript')});
   if(dual)
     await challenge({...state,coverage,sourceQuote,failure,
@@ -590,9 +650,13 @@ async function reviewManuscript(pages, cards, callLlm, layout = {}, stances = []
   coverage.decisions=[...records.values()];
   const unverified=coverage.decisions.filter(r=>r.status==='unverified').map(r=>r.id);
   if (unverified.length) coverage.unverifiedCandidates=unverified;
-  // An optional visual lead awaiting manual checking cannot invalidate an
-  // otherwise successful text review, even if there are no text findings.
-  if (!accepted.size && unverified.some(id=>records.get(id).source!=='visual' && !records.get(id).pendingRestore))
+  // Track individual requests, including siblings of a verified finding.
+  const pending=coverage.decisions.flatMap(r=>[...(r.answerAudit||[]),r.peerReview].filter(a=>a?.auditError));
+  if (pending.length) coverage.incompleteRequests=pending.length;
+  // Optional visual leads and explicitly pending model replies can be
+  // inspected manually. Still fail closed on untraceable text citations.
+  if (!accepted.size && coverage.decisions.some(r=>needsCitationRetry(r) && !incomplete(records.get(r.targetId)) &&
+      r.source!=='visual' && !r.pendingRestore))
     throw Error('No retained finding had verifiable manuscript references.');
   return {hits:[...accepted.values()],coverage};
 }

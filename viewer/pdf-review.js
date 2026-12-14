@@ -20,7 +20,15 @@ export function unverifiedDecisions(coverage){
   const ids=new Set(coverage?.unverifiedCandidates||[]);
   const rows=new Map();
   for(const row of coverage?.decisions||[]){
-    if(row.status==='unverified'||(!row.status&&ids.has(row.id)))rows.set(row.id,row);
+    // A kept comment can have a separate, unanswered sibling. Show only
+    // the affected request, never the rejected model draft as a finding.
+    const pending=[...(row.answerAudit||[]),row.peerReview].filter(a=>a?.auditError);
+    if(pending.length){
+      for(const [index,a] of pending.entries()){
+        const reason=[...new Set([a.auditRetry,a.auditError].filter(Boolean))].join(' ');
+        rows.set(row.id+'#'+index,{id:row.id,issue:a.request,anchor:row.anchor,refs:row.refs,auditError:reason});
+      }
+    } else if(row.status==='unverified'||(!row.status&&ids.has(row.id)))rows.set(row.id,row);
   }
   return [...rows.values()];
 }
@@ -363,7 +371,9 @@ export function workspace(p,api){
       const {textPages,totalPages,unreadPages=[]}=p.reviewCoverage;
       if(totalPages)details.push('Manuscript text reviewed: '+textPages+'/'+totalPages+' pages.');
       details.push(visualReviewSummary(p.reviewCoverage));
-      if(p.reviewCoverage.unverifiedCandidates?.length) details.push('Findings awaiting verification: '+p.reviewCoverage.unverifiedCandidates.length+'.');
+      const pending=unverifiedDecisions(p.reviewCoverage);
+      if(pending.length) details.push('Findings awaiting verification: '+pending.length+'.');
+      if(p.reviewCoverage.incompleteRequests) details.push('Review incomplete. Check the unanswered requests under Unverified candidates or re-run Auto Review.');
       if(unreadPages.length) details.push('Pages without extractable text: '+unreadPages.join(', ')+'.');
     }
     textWarn.textContent=details.filter(Boolean).join(' ');
@@ -465,11 +475,13 @@ export function workspace(p,api){
     const rows=unverifiedDecisions(p.reviewCoverage);
     if(!rows.length)return;
     const panel=el('details','','unverified');
+    panel.open=!!p.reviewCoverage?.incompleteRequests && !p.annotations.length;
     panel.append(el('summary','Unverified candidates ('+rows.length+')'),
       el('p','These leads from the latest review failed verification. Check the manuscript before adding a manual note. They are excluded from the PDF and memory.'));
     const list=el('ol');
     for(const row of rows){
       const item=el('li',row.issue||'Candidate '+row.id);
+      if(row.auditError)item.append(el('p','Model reply still incomplete after retry. '+row.auditError));
       const refs=[...new Set([row.anchor,...(row.refs||[])])].filter(ref=>sourceBlocks.has(ref));
       showSources(item,refs,'Blocks to check');
       list.append(item);
@@ -490,7 +502,9 @@ export function workspace(p,api){
     if(protocol)notes.append(protocol);
     showUnverified();
     p.annotations.sort((a,b)=>a.page-b.page||a.y-b.y);
-    if(!p.annotations.length)notes.append(el('p','No annotations. Right-click a page to add a note.'));
+    if(!p.annotations.length)notes.append(el('p',p.reviewCoverage?.incompleteRequests
+      ?'No comments were verified. Review the pending requests above or re-run Auto Review.'
+      :'No annotations. Right-click a page to add a note.'));
     const overlaps=sharedExcerpts(p.annotations);
     p.annotations.forEach((a,i)=>{
       const manual=a.source==='manual',marker=el('button',String(i+1),'pin '+a.source),card=el('article','','note '+a.source+' '+a.status);
