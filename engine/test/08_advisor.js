@@ -46,11 +46,29 @@ describe('导师审稿记忆', () => {
   }));
   it('批准中断后重开存档，恢复所有极性边且不重复写入', () => fixture(async (engine,dir) => {
     const proposal = engine.proposeEvolution(rule);
+    const query = rule.draftCriterion.content;
+    const resultIds = async instance => (await instance.recallReview(query)).cards.map(c => c.criterion.id);
+    strict.deepEqual(await resultIds(engine), []);
+    await fixture(async rejected => {
+      const duplicate = rejected.proposeEvolution(rule);
+      strict.deepEqual(await resultIds(rejected), []);
+      strict.equal(rejected.rejectProposal(duplicate.id).status, 'rejected');
+      strict.equal(rejected.store.nodeCount(), 0);
+      strict.deepEqual(await resultIds(rejected), []);
+    });
     engine.store.putEdge = () => { throw Error('simulated write failure'); };
     strict.throws(() => engine.approveProposal(proposal.id));
+    strict.equal(engine.listProposals()[0].status, 'applying');
+    strict.ok(engine.store.getNode(proposal.id + ':criterion'));
+    strict.deepEqual(await resultIds(engine), []);
     const recovered = await MemoryEngine.open({dir});
     strict.equal(recovered.listProposals()[0].status,'approved');
-    recovered.approveProposal(proposal.id);
+    const approved = recovered.approveProposal(proposal.id);
+    strict.deepEqual(await resultIds(recovered), [approved.criterionId]);
+    const [card] = (await recovered.recallReview(query)).cards;
+    strict.deepEqual(card.evidence.map(e => [e.relation, e.node.manuscriptExcerpt]), [
+      ['TRIGGERS_BLOCK', excerpt + 'BLOCK'], ['SATISFIES_PASS', excerpt + 'LGTM']
+    ]);
     strict.equal(recovered.store.edgeCount(),2);
     strict.equal(recovered.store.nodeCount(),3);
   }));

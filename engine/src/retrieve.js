@@ -269,8 +269,14 @@ function reviewCards(store, query = '', opts = {}) {
   const stances = nodes.filter(n => n.nodeType === 'stance' && (!n.status || n.status === 'active'));
   let cards = [];
   const vector = opts.queryVector;
+  // A failed approval can leave its deterministic criterion node in the graph.
+  const applyingCriteria = new Set();
+  for (const proposal of store.proposals.values()) {
+    if (proposal.status === 'applying') applyingCriteria.add(proposal.id + ':criterion');
+  }
   for (const criterion of nodes) {
     if (criterion.nodeType !== 'criterion' || criterion.status !== 'active') continue;
+    if (applyingCriteria.has(criterion.id)) continue;
     const evidence = store.edgesOf(criterion.id).flatMap(edge => {
       if (edge.targetId === criterion.id && ['TRIGGERS_BLOCK','SATISFIES_PASS','IGNORED_WHEN'].includes(edge.relation))
         return [{relation:edge.relation, node:store.getNode(edge.sourceId)}];

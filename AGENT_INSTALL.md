@@ -2,23 +2,28 @@
 
 > **Machine-Readable Architecture & Operations Dossier**: Read **[`OnlyForAI.md`](OnlyForAI.md)** first for full agent provenance, invariants, and all tool/HTTP specs.
 
-Everything after linking the plugin into DSH is designed to be **executed interactively in DSH chat by the Agent** via native plugin tools — no manual CLI commands required for the advisor.
+Version **1.5.0** ships Edition 8 of the manuscript review workflow. The seven optional domain packs are listed in the [pack catalog](packs/README.md).
 
 ---
 
-## Phase 1: Bootstrap Plugin into DSH (Once)
+## Phase 1: Native DSH Desktop plugin
+
+For first installation on DSH Desktop `0.2.1-rc.2`, use Git and an initialized Desktop profile. Quit Desktop completely. Run the following only when authorized to change the Desktop profile.
 
 ```bash
-git clone https://github.com/xxxxxxyp-bot/advisor-memory-engine.git
-cd advisor-memory-engine
-npm install        # runs postinstall check & auto-configures Python/PyMuPDF (macOS Apple Silicon & Windows 10+)
-npm run doctor     # optional: inspect JSON diagnostics for Node, Python, uv, and PyMuPDF
-npm run install:integration
+dsh plugin --profile desktop add github:xxxxxxyp-bot/advisor-memory-engine
 ```
 
-> Restart / reload DSH so the 9 `advisor_*` tools and the `导师审稿记忆` panel are active.
+The DSH bundle loads [cordis.patch.yml](cordis.patch.yml) and [dsh/host.mjs](dsh/host.mjs). The separate `install:integration` script patches a legacy OneBot bridge. Reopen Desktop, check for the `导师审稿记忆` panel and call `advisor_list_packs({})` to verify the tools and Python environment.
 
----
+For a source-only check, run `npm test` and `npm run doctor` from a checkout. These checks do not require a Desktop installation. A normal npm installation runs a postinstall hook that may clean legacy demo entries and set up the Python environment. Set `ADVISOR_SKIP_POSTINSTALL=1` to skip this hook.
+
+### Review permissions and model settings
+
+- Check authorization for every provider before running Auto Review on a manuscript. The primary and peer providers may receive the full text, layout, criteria and draft questions repeatedly. DSH attachments can hold rendered pages and crops. The workspace keeps the PDF and cached images locally.
+- Empty `model` and `provider` follow the current selection. The default `peerModel: 'auto'` pairs `deepseek-v4.1-flash-1017` with `qwen3.8-flash` in either direction. For other models, specify a distinct peer ID if needed. Empty `peerProvider` follows the primary provider. Verify that DSH has the required models registered and that image routes declare image input.
+- Use `peerModel: ''` to disable the peer. Set `visualReview: false` to disable manuscript images. Set both for single-model text review. Check the Viewer for unavailable image or peer checks before interpreting the results.
+- Historical annotation ingestion has a separate model path. It can send annotation crops and review text to the primary model even with `visualReview: false`. Its `dryRun` option skips proposal writes but can still make model calls.
 
 ## Phase 2: Conversational Configuration Inside DSH Chat
 
@@ -40,13 +45,12 @@ Call `advisor_install_pack`:
   "mode": "pack",
   "includeKeywords": ["sim-to-real", "ablation", "baseline"],
   "noDemo": true,
-  "clearDemoPapers": true,
   "setupPython": true
 }
 ```
 - Omit `includeCriteriaIds` / `includeKeywords` to install all criteria & anchors in the pack.
 - Pass `"mode": "empty"` (plus `"force": true` only if the user confirms resetting existing nodes) to start blank.
-- `clearDemoPapers: true` removes built-in sample manuscripts without touching any real uploaded PDF.
+- Leave `clearDemoPapers` off unless cleanup is requested. It removes workspace entries without a PDF path.
 - `setupPython: true` sets up `pdf-ingestor/.venv` automatically if not ready yet.
 - Changes take effect immediately in the active DSH memory & 3D Memory Graph without restarting DSH.
 
@@ -54,7 +58,7 @@ Call `advisor_install_pack`:
 When the user points to a folder of past student theses, reviewed papers, or review notes:
 1. Call `advisor_discover_history({ "rootPath": "/path/to/history" })`.
    - Automatically identifies PDFs with native highlights/notes/handwriting strokes (`recommendedPdfPaths`), companion `.review.md`/`.review.txt` files, and standalone review letters (`recommendedReviewTexts`), while skipping plain unannotated papers.
-2. Summarize the discovered files and ask/confirm selection (or auto-run on `recommendedPdfPaths`):
+2. Summarize the files in scope. Import only authorized selections and use the agreed model route.
    - Call `advisor_ingest_pdf({ "inputPaths": [...recommendedPdfPaths] })`.
 3. For standalone historical `.md`/`.txt` review files (`recommendedReviewTexts`): read them and submit synthesized rules via `advisor_propose`.
 4. Remind the user to review and approve/reject the queued `Proposals` in DSH or the `导师审稿记忆` panel (`advisor_decide_proposal`).

@@ -145,6 +145,31 @@
         "anchors": 76
       },
       "installCommand": "npm run setup:advisor -- --pack theory-interpretability"
+    },
+    {
+      "id": "robotics-embodied-ai-global",
+      "name": "Robotics & Embodied AI (full-manuscript extraction)",
+      "version": "2.1.0-global.1",
+      "domains": [
+        "robotics",
+        "embodied-ai",
+        "tactile-sensing",
+        "manipulation",
+        "vla",
+        "3d-vision",
+        "sim-to-real"
+      ],
+      "stats": {
+        "nodes": 105,
+        "edges": 82,
+        "concepts": 20,
+        "stances": 4,
+        "criteria": 21,
+        "anchors": 60,
+        "mustBlock": 0
+      },
+      "path": "packs/robotics-embodied-ai-global",
+      "installCommand": "npm run setup:advisor -- --pack robotics-embodied-ai-global"
     }
   ]
 }

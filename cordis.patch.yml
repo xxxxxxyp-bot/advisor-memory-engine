@@ -8,8 +8,15 @@
         enabled: true
         provider: ''
         model: ''
+        # auto pairs deepseek-v4.1-flash-1017 with qwen3.8-flash, in either direction.
+        # Set '' to disable, or supply a distinct DSH model ID for independent review.
+        peerModel: 'auto'
+        # Empty uses the primary provider. A named provider also receives the review material.
+        peerProvider: ''
         recallAllActive: true
         reviewTopK: 6
         reviewMode: false
+        # Desktop admits rendered pages through its attachment store. Set false for text-only review.
+        visualReview: true
         debugLog: false
         taskTimeoutMs: 120000

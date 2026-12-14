@@ -123,6 +123,24 @@ describe('Desktop 实战审稿', () => {
     check.equal((await MemoryEngine.open({dir})).listProposals().length,1);
   }));
 
+  it('读取 DSH finish.reason，恢复不支持的档位与一次空回答', () => sandbox(async dir => {
+    const attempts = [];
+    const h = await host(dir,{model:'background'},async function* (options) {
+      attempts.push({...options});
+      if (attempts.length === 1) {
+        yield {type:'finish',reason:{kind:'error',failure:{code:'UNSUPPORTED_REASONING_EFFORT',message:'unsupported'}}};
+      } else if (attempts.length === 2) {
+        yield {type:'finish',reason:{kind:'stop'}};
+      } else {
+        yield {type:'text-delta',text:JSON.stringify([draft()])};
+        yield {type:'finish',reason:{kind:'stop'}};
+      }
+    });
+    h.message('审稿反馈'); h.stop(); await h.dispose();
+    check.deepEqual(attempts.map(a=>a.reasoningEffort),['off',undefined,undefined]);
+    check.equal((await MemoryEngine.open({dir})).listProposals().length,1);
+  }));
+
   it('超时不合作的流释放队列，finish 错误的半成品不落盘，日志排除正文', () => sandbox(async dir => {
     const signals = [];
     const h = await host(dir,{taskTimeoutMs:25,debugLog:true},async function* (options) {

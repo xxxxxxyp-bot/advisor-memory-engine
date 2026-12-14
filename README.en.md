@@ -1,22 +1,27 @@
 # Advisor-Memory-Engine
 
 **An evolving academic paper review memory engine and interactive review workspace for DeepSeek Harness (DSH) and research groups.**  
-Core repository ships **100% clean with zero private data and zero external npm runtime dependencies**, alongside **6 modular `v2.1.0` high-precision domain packs** (`robotics-embodied-ai`, `llm-reasoning`, `vision-multimodal`, `ai-systems-kernels`, `generative-world-models`, `theory-interpretability` — 699 nodes, 562 edges, 127 domain-sharp criteria, 430 contrastive anchors, 0 `MUST_BLOCK`) and an offline bilingual BM25 Top-K retrieval engine (`reviewTopK: 6`). Domain pack discovery, multi-pack composition, selective anchor subset installation, Python environment setup, and historical annotated-PDF discovery + ingestion are all exposed directly as **DSH Agent tools**.
+Version **1.5.0** includes the **Edition 8** manuscript review pipeline, an empty JSONL memory store by default and zero npm runtime dependencies. Seven optional [domain packs](packs/README.md) provide 148 criteria and 490 contrastive anchors across 804 nodes and 644 edges. None presets a `MUST_BLOCK` rule. Chat recall uses offline bilingual BM25 ranking by default (`reviewTopK: 6`).
 
 > **[For AI Agents: OnlyForAI.md](OnlyForAI.md)** · **[中文文档](README.md)** · **[Agent Setup Playbook](AGENT_INSTALL.md)** · **[Domain Packs](packs/README.md)** · **[PDF Ingestor Guide](pdf-ingestor/README.md)**
 
 ---
 
-## Agent-First Conversational Setup
+## Edition 8 manuscript review
 
-1. Link the plugin once into DSH (`npm install` automatically checks & configures cross-platform Python + PyMuPDF for macOS Apple Silicon & Windows 10+; verify anytime with `npm run doctor`):
+- **Full text and figures.** The primary model reviews the manuscript and reads rendered pages. Where PDF vector marks and ticks are available, the engine calibrates plot axes and compares visible values with reported statistics. A second model can independently read the same plot crops. When visible points differ from a reported statistic, check how the samples were selected and aggregated before judging the result.
+- **Experimental scope.** The engine distinguishes simulation from hardware, controller commands from measured responses and safety limits, and training data from evaluation conditions. It checks adjacent-page citations and merges overlapping requests while preserving distinct questions. Inspect **Experimental scope** in the Viewer for the source passages, model disagreements and edits. The new checks focus on English robotics papers. Verify uncertain findings and unavailable supplements manually.
+- **Data sharing.** Before Auto Review, verify that the manuscript can be shared with every selected provider. Both models may receive the complete manuscript text, layout, review criteria and draft questions in multiple calls. Page images and plot crops pass through DSH attachments and may be retained. The workspace also caches rendered pages locally.
+- **Model selection.** In [Cordis configuration](cordis.patch.yml), `peerModel: 'auto'` pairs `deepseek-v4.1-flash-1017` and `qwen3.8-flash` in either direction. Other models require an explicit peer ID for cross-checking. An empty `peerProvider` uses the primary provider. Register both models in DSH and verify image support for visual checks. For single-model text review, set both `peerModel: ''` and `visualReview: false`. Disabling images alone still permits peer text review.
+
+## Native DSH Desktop setup
+
+1. For an authorized first installation on DSH Desktop `0.2.1-rc.2`, initialize the desktop profile once, quit Desktop completely and run the following with Git installed. This modifies the Desktop profile.
    ```bash
-   git clone https://github.com/xxxxxxyp-bot/advisor-memory-engine.git
-   cd advisor-memory-engine
-   npm install && npm run install:integration
+   dsh plugin --profile desktop add github:xxxxxxyp-bot/advisor-memory-engine
    ```
-2. Inside DSH chat, tell the Agent:
-   > "List available Advisor Memory packs and anchors (`advisor_list_packs`), install the matching pack/subset without demo papers and set up Python (`advisor_install_pack`), then scan my historical review folder (`advisor_discover_history`) and ingest the annotated PDFs (`advisor_ingest_pdf`)."
+2. Reopen Desktop and check `advisor_list_packs` for the plugin's Python and PyMuPDF status. The native plugin uses [package.json](package.json) and [cordis.patch.yml](cordis.patch.yml). The legacy `install:integration` script only patches OneBot.
+3. Ask the agent to list packs and install a suitable pack or subset. The optional `robotics-embodied-ai-global` pack uses full-manuscript extraction. See the [setup playbook](AGENT_INSTALL.md) for historical imports and permissions.
 
 ## Registered DSH Agent Tools (9)
 
@@ -31,9 +36,11 @@ Core repository ships **100% clean with zero private data and zero external npm 
 
 ## Verification & License
 
+From a source checkout with Node 18+ and a Python 3.9+ environment containing PyMuPDF and Pillow, run these checks without installing into Desktop.
+
 ```bash
 npm test
-python3 -m unittest discover -s pdf-ingestor/tests -v
+PYTHONPATH=pdf-ingestor python3 -m unittest discover -s pdf-ingestor/tests -v
 ```
 
 Released under the [MIT License](LICENSE). Built upon [YeStarOne/feiyuos-memory-graph](https://github.com/YeStarOne/feiyuos-memory-graph).

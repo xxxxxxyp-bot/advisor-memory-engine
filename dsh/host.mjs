@@ -105,36 +105,167 @@ import packs from '../engine/src/packs.js';
 
 const tierOutput = 'Tier 1：仅按激活判据和正反实证审稿。满足放行或豁免条件、或没有 MUST_BLOCK 命中时输出 LGTM。SHOULD_RAISE 可提出非阻塞意见。Tier 2：用 <details> 折叠通用审稿雷达。';
 
-async function collectStream(llm, options) {
+async function collectStream(llm, options, {incompleteCode}={}) {
   let raw = '';
+  let stopped = false;
   for await (const chunk of llm.stream(options)) {
     options.signal.throwIfAborted();
-    if (chunk.type === 'text-delta') raw += chunk.text;
-    if (chunk.type === 'finish' && ['error','aborted','max-tokens'].includes(chunk.kind)) {
-      throw Object.assign(new Error(chunk.failure?.message || chunk.kind), {code:chunk.failure?.code});
+    if (chunk.type === 'text-delta' && typeof chunk.text === 'string') raw += chunk.text;
+    if (chunk.type !== 'finish') continue;
+    const reason = chunk.reason ?? chunk;
+    stopped = reason.kind === 'stop';
+    if (['error','aborted','max-tokens'].includes(reason.kind)) {
+      const code = reason.failure?.code || reason.kind;
+      throw Object.assign(new Error(code + ': ' + (reason.failure?.message || reason.kind)), {code});
     }
   }
+  if (incompleteCode && !stopped)
+    throw Object.assign(Error('模型没有正常完成响应'), {code:incompleteCode});
+  if (!raw.trim()) throw Object.assign(new Error('Model returned no answer text'), {code:'EMPTY_RESPONSE'});
   return raw;
 }
 
-async function extractWithDeadline(llm, options, timeoutMs) {
+async function extractWithDeadline(llm, options, timeoutMs, dispatch = collectStream) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error('task_timeout')), timeoutMs);
+  const timer = timeoutMs ? setTimeout(() => controller.abort(new Error('task_timeout')), timeoutMs) : undefined;
   const aborted = new Promise((_, reject) => controller.signal.addEventListener('abort',
     () => reject(controller.signal.reason), {once:true}));
   const read = async () => {
     const request = {...options, signal:controller.signal};
-    try {
-      return await collectStream(llm, request);
-    } catch (error) {
-      if (controller.signal.aborted || !request.reasoningEffort ||
-          !/UNSUPPORTED_REASONING_EFFORT/i.test(String(error?.code) + ' ' + String(error))) throw error;
-      delete request.reasoningEffort;
-      return collectStream(llm, request);
+    let retriedEmpty = false;
+    for (;;) {
+      try {
+        return await dispatch(llm, request);
+      } catch (error) {
+        if (controller.signal.aborted) throw error;
+        if (request.reasoningEffort && /UNSUPPORTED_REASONING_EFFORT/i.test(String(error?.code) + ' ' + String(error))) {
+          delete request.reasoningEffort;
+          continue;
+        }
+        if (error?.code !== 'EMPTY_RESPONSE') throw error;
+        if (retriedEmpty) throw Error(request.provider + '/' + request.model + ' 连续两次未返回回答正文（EMPTY_RESPONSE）');
+        retriedEmpty = true;
+      }
     }
   };
   try { return await Promise.race([read(), aborted]); }
   finally { clearTimeout(timer); }
+}
+
+const peerPairs = new Map([
+  ['deepseek-v4.1-flash-1017', 'qwen3.8-flash'],
+  ['qwen3.8-flash', 'deepseek-v4.1-flash-1017']
+]);
+
+function peerFor(primary, setting) {
+  if (!primary) return '';
+  const peer = setting.trim() === 'auto' ? peerPairs.get(primary) : setting.trim();
+  return peer && peer !== primary ? peer : '';
+}
+
+function peerError(code) {
+  // Adapter exceptions can contain credentials, images or unpublished text.
+  return Object.assign(Error('独立模型复核未完成 (' + code + ')'), {code});
+}
+
+// DSH 0.2.1 projects images to text placeholders on text-only routes. Bind both
+// capability and peer identity checks to the actual one-shot adapter generation.
+async function reviewPrepared(ctx, options, images, timeoutMs, peer) {
+  const pages = images.map(image => image.page).join(', ');
+  let content = images.length ? undefined : options.messages[0].content;
+  async function dispatch(llm, {messages, signal, ...selection}) {
+    if (typeof llm?.prepareCall !== 'function') {
+      if (peer) throw peerError('PEER_MODEL_UNAVAILABLE');
+      throw Object.assign(Error('DSH 未提供视觉模型能力检查'), {code:'VISUAL_CAPABILITY_UNKNOWN'});
+    }
+    const prepared = await llm.prepareCall(selection, signal);
+    signal.throwIfAborted();
+    if (peer && (prepared?.config?.provider !== options.provider || prepared.config.model !== options.model ||
+                 typeof prepared.stream !== 'function')) throw peerError('PEER_MODEL_UNAVAILABLE');
+    if (images.length && !prepared.inputModalities?.includes('image'))
+      throw Object.assign(Error('请选用声明支持图片输入的视觉模型'), {code:'UNSUPPORTED_CONTENT'});
+    if (!content) {
+      const attachments = ctx.get('attachments');
+      if (typeof attachments?.admitPromptContent !== 'function')
+        throw Object.assign(Error('DSH 图片附件服务不可用'), {code:'VISUAL_ATTACHMENTS_UNAVAILABLE'});
+      const parts = [...messages[0].content];
+      for (const image of images) {
+        const data = typeof image.data === 'string' ? image.data : Buffer.from(image.data).toString('base64');
+        parts.push({type:'text', text:'PDF page ' + image.page},
+          {type:'image', mediaType:image.mimeType, data, name:'page-' + image.page});
+      }
+      content = await attachments.admitPromptContent(parts);
+      signal.throwIfAborted();
+      const retained = content.filter(part => part.type === 'image' && part.attachment?.attachmentId && !part.offloaded);
+      if (retained.length !== images.length)
+        throw Object.assign(Error('DSH 未保留全部页面图片'), {code:'VISUAL_ATTACHMENTS_INCOMPLETE'});
+    }
+    const incompleteCode = peer ? 'PEER_STREAM_INCOMPLETE' : 'VISUAL_STREAM_INCOMPLETE';
+    return collectStream(prepared, {...prepared.config, signal, messages:[{role:'user',content}]}, {incompleteCode});
+  }
+  try {
+    return await extractWithDeadline(ctx.get('llm'), options, timeoutMs, dispatch);
+  } catch (cause) {
+    if (peer) {
+      if (cause?.message === 'task_timeout') throw peerError('PEER_REVIEW_TIMEOUT');
+      if (['NO_ADAPTER','UNKNOWN_MODEL','MODEL_NOT_FOUND','PEER_MODEL_UNAVAILABLE'].includes(cause?.code))
+        throw peerError('PEER_MODEL_UNAVAILABLE');
+      if (['PEER_STREAM_INCOMPLETE','max-tokens','aborted'].includes(cause?.code)) throw peerError('PEER_STREAM_INCOMPLETE');
+      if (cause?.code === 'UNSUPPORTED_CONTENT') throw peerError('UNSUPPORTED_CONTENT');
+      throw peerError('PEER_REVIEW_FAILED');
+    }
+    const code = cause.message === 'task_timeout' ? 'VISUAL_REVIEW_TIMEOUT' : cause.code || 'VISUAL_REVIEW_FAILED';
+    const detail = {
+      VISUAL_REVIEW_TIMEOUT:'图片审阅超时',
+      UNSUPPORTED_CONTENT:'当前模型不支持图片输入或未声明视觉能力',
+      IMAGE_OFFLOAD_REQUIRED:'页面图片超出模型可接收的图片预算'
+    }[code] || cause.message;
+    throw Object.assign(Error('PDF 第 ' + pages + ' 页视觉审阅失败 (' + code + ')，' + detail, {cause}), {code});
+  }
+}
+
+export function makeIngestLlmCaller(ctx, config, {manuscriptReview=false, selectionSnapshot}={}) {
+  const current = () => selectionSnapshot ?? ctx.get?.('agentDefaultModel')?.currentSelection?.();
+  const peerForReview = primary => manuscriptReview ? peerFor(primary, config.peerModel) : '';
+  const call = async ({prompt, images = [], peer=false}) => {
+    const selection = current();
+    const primary = config.model || selection?.model;
+    const model = peer ? peerForReview(primary) : primary;
+    if (peer && !model) throw peerError('PEER_MODEL_DISABLED');
+    const provider = (peer && config.peerProvider.trim()) || config.provider || selection?.provider;
+    if (peer && !provider) throw peerError('PEER_MODEL_UNAVAILABLE');
+    if (!provider || !model) throw Error('无法获取当前模型，未能解析 PDF 批注');
+    const text = {type:'text', text:prompt};
+    const options = {provider, model, messages:[{role:'user', content:[text]}]};
+    if (config.reasoningEffort) options.reasoningEffort = config.reasoningEffort;
+    if (peer || (manuscriptReview && images.length)) {
+      if (images.length && !config.visualReview) throw Error('视觉审阅已关闭，请使用纯文字审稿路径');
+      return reviewPrepared(ctx, options, images, config.taskTimeoutMs, peer);
+    }
+
+    // Historical annotation ingestion also serves older inline-image adapters.
+    const llm = ctx.get('llm');
+    const timeout = manuscriptReview ? undefined : Math.max(config.taskTimeoutMs, 240000);
+    const request = {...selection, ...options};
+    if (!images.length) return extractWithDeadline(llm, request, timeout);
+    const inline = images.map(({data, mimeType}) => ({type:'image', data, mimeType}));
+    try {
+      return await extractWithDeadline(llm, {...request, messages:[{role:'user',content:[text,...inline]}]}, timeout);
+    } catch (err) {
+      if (/task_timeout/i.test(String(err?.message))) throw err;
+      const urls = images.map(({data, mimeType}) => ({type:'image_url', image_url:{url:'data:' + mimeType + ';base64,' + data}}));
+      return extractWithDeadline(llm, {...request, messages:[{role:'user',content:[text,...urls]}]}, timeout);
+    }
+  };
+  Object.defineProperties(call, {
+    model:{get:() => config.model || current()?.model || ''},
+    peerModel:{get:() => peerForReview(call.model)}
+  });
+  // Capture one selection for the whole review, including all peer checks.
+  if (manuscriptReview && !selectionSnapshot) call.forReview = () =>
+    makeIngestLlmCaller(ctx, config, {manuscriptReview, selectionSnapshot:{...current()}});
+  call.visualReview = config.visualReview;
+  return call;
 }
 
 export function apply(ctx, rawConfig) {
@@ -262,32 +393,6 @@ export function apply(ctx, rawConfig) {
     await queue;
     await engine.close();
   });
-  const makeIngestLlmCaller = () => async ({ prompt, images = [] }) => {
-    const selection = ctx.get('agentDefaultModel')?.currentSelection?.();
-    const provider = config.provider || selection?.provider;
-    const model = config.model || selection?.model;
-    if (!provider || !model) throw Error('无法获取当前模型，未能解析 PDF 批注');
-    const buildOptions = (useOpenAiImageUrl) => {
-      const content = [{ type: 'text', text: prompt }];
-      for (const img of images) {
-        content.push(
-          useOpenAiImageUrl
-            ? { type: 'image_url', image_url: { url: `data:${img.mimeType};base64,${img.data}` } }
-            : { type: 'image', data: img.data, mimeType: img.mimeType }
-        );
-      }
-      const opts = { ...(selection || {}), provider, model, messages: [{ role: 'user', content }] };
-      if (config.reasoningEffort) opts.reasoningEffort = config.reasoningEffort;
-      return opts;
-    };
-    const ingestTimeoutMs = Math.max(config.taskTimeoutMs || 0, 240000);
-    try {
-      return await extractWithDeadline(ctx.get('llm'), buildOptions(false), ingestTimeoutMs);
-    } catch (err) {
-      if (!images.length || /task_timeout/i.test(String(err?.message))) throw err;
-      return extractWithDeadline(ctx.get('llm'), buildOptions(true), ingestTimeoutMs);
-    }
-  };
   const operations = {
     advisor_recall: [{
       query:{type:'string'},
@@ -338,7 +443,7 @@ export function apply(ctx, rawConfig) {
       inputPaths: a.inputPaths,
       store,
       engine,
-      callLlm: makeIngestLlmCaller(),
+      callLlm: makeIngestLlmCaller(ctx, config),
       opts: {
         cleanPdf: a.cleanPdf,
         reviewText: a.reviewText,
@@ -381,7 +486,7 @@ export function apply(ctx, rawConfig) {
       }[name],parameters:{type:'object',properties,required},output:{schema:{type:"object"},render:(_args,value) => [{type:"text",text:name === 'advisor_recall' ? retrieval.renderCards(value) : JSON.stringify(value)}]},execute}));
   });
   ctx.inject(['webServer'], scope => {
-    for (const route of viewerRoutes(store,engine,()=>renderCache.clear(),{callLlm:makeIngestLlmCaller()}))
+    for (const route of viewerRoutes(store,engine,()=>renderCache.clear(),{callLlm:makeIngestLlmCaller(ctx, config, {manuscriptReview:true})}))
       scope.effect(()=>scope.webServer.register(route));
   });
 }

@@ -10,7 +10,8 @@
 
 ```yaml
 project: advisor-memory-engine
-version: 1.4.1
+version: 1.5.0
+review_edition: 8
 repository: https://github.com/xxxxxxyp-bot/advisor-memory-engine
 license: MIT
 runtime:
@@ -47,7 +48,7 @@ Agents operating or modifying this codebase MUST respect these invariants:
    - `packs.installPack` (`advisor_install_pack`) and `bin/setup-advisor.mjs` never overwrite a non-empty `nodes.jsonl` unless `force: true` (`--force`) is explicitly set after user confirmation.
    - Existing memory files are backed up before destructive resets or replacements.
    - In `pack` mode against an existing memory store, entries are **non-destructively merged** (existing IDs preserved).
-5. **No Synthetic Excerpts / Grounding Rule**: Prompt templates in `pdf_ingest.js` and `review_workspace.js` forbid fabricating PDF quotes or coordinates. Every extracted proposal or review finding must ground in real parsed PDF blocks, VLM crops, or supplied review text.
+5. **No Synthetic Excerpts / Grounding Rule**: Prompt templates in `pdf_ingest.js` and `global_review.js` forbid fabricating PDF quotes or coordinates. Every extracted proposal or review finding must ground in real parsed PDF blocks, VLM crops, or supplied review text.
 6. **Uniform Native PDF Annotation Identity**:
    - Exported native PDF highlights and sticky notes (`engine/src/workspace_pdf.py --export`) intentionally render with a **single uniform advisor style** (yellow highlight + `Advisor` / `Review Comment` popup annotation) — **no distinction between AI-generated vs. manual annotations**. Do not split or badge exported PDF annotations by origin unless explicitly requested by the user.
 7. **Host Filesystem & Route Security**:
@@ -64,7 +65,7 @@ Agents operating or modifying this codebase MUST respect these invariants:
 advisor-memory-engine/
 ├── OnlyForAI.md                  # THIS FILE: machine-facing identity, spec & playbooks
 ├── AGENT_INSTALL.md              # Human+Agent conversational onboarding script
-├── package.json                  # ESM pkg ("advisor-memory-engine" v1.4.1, "dsh-plugin" keyword), zero runtime deps, runs postinstall Python check/setup
+├── package.json                  # ESM pkg ("advisor-memory-engine" v1.5.0, "dsh-plugin" keyword), zero runtime deps, runs postinstall Python check/setup
 ├── cordis.patch.yml              # Default Cordis plugin config block (id: advisor-memory)
 ├── dsh/
 │   ├── host.mjs                  # Cordis entry (apply): registers 9 advisor_* tools, hooks systemPrompt & turn-stopping, mounts viewerRoutes
@@ -76,7 +77,13 @@ advisor-memory-engine/
 │   │   ├── python_env.js         # Cross-platform (macOS Apple Silicon + Windows 10+) Python/PyMuPDF discovery, probe & venv repair
 │   │   ├── packs.js              # Optional pack registry loader, 2-hop polarity subsetting, non-destructive merge, Python setup helper
 │   │   ├── pdf_ingest.js         # Pre-Agent history scanner, VLM+text annotation extraction, deterministic PDF audit
-│   │   ├── review_workspace.js   # PDF workspace manager, ensureParsed self-heal, body-only multi-channel auto-review, uniform PDF export
+│   │   ├── review_workspace.js   # PDF workspace, automatic parsing repair, review orchestration and native PDF export
+│   │   ├── global_review.js      # Whole-manuscript discovery, evidence checks, review decisions and coverage
+│   │   ├── visual_review.js      # Page images, independent inspection and visual evidence
+│   │   ├── plot_review.js        # Plot crops, axis calibration, independent readings and distribution checks
+│   │   ├── experimental_scope.js / controller_scope.js / overlap_scope.js
+│   │   ├── protocol_review.js / protocol_resolution.js / protocol_roles.js
+│   │   ├── plot_regions.py / plot_geometry.py
 │   │   ├── workspace_pdf.py      # PyMuPDF CLI (UTF-8 stdio): block extraction, PNG rendering, --export native annots, --scan-history
 │   │   └── engine.js / retrieve.js / extract.js / review.js / decay.js / providers.js
 │   └── test/                     # Node test runner (npm test -> engine/test/run.js)
@@ -88,8 +95,8 @@ advisor-memory-engine/
 │   ├── pdf-review.js             # High-DPI trackpad pinch-zoom PDF workspace, visible fallback diagnostics, SVG leader lines
 │   └── styles.css
 ├── packs/
-│   ├── registry.json             # Index of 6 v2.1.0 high-precision domain anchor packs (699 nodes, 562 edges, 127 criteria, 430 anchors, 0 MUST_BLOCK)
-│   └── <packId>/                 # robotics-embodied-ai, llm-reasoning, vision-multimodal, ai-systems-kernels, generative-world-models, theory-interpretability
+│   ├── registry.json             # Seven packs (804 nodes, 644 edges, 148 criteria, 490 anchors, 0 MUST_BLOCK)
+│   └── <packId>/                 # robotics-embodied-ai, robotics-embodied-ai-global, llm-reasoning, vision-multimodal, ai-systems-kernels, generative-world-models, theory-interpretability
 ├── pdf-ingestor/                 # Isolated Python extractor package (+ unittests)
 └── bin/
     ├── setup-advisor.mjs         # CLI setup (--empty, --pack, --list-packs, --no-demo, --setup-python, --force)
@@ -103,11 +110,11 @@ advisor-memory-engine/
   - `edges.jsonl`: Polarity & grounding relations (`TRIGGERS_BLOCK`, `SATISFIES_PASS`, `IGNORED_WHEN`, `GROUNDED_IN`, `SUPERSEDES`).
   - `proposals.jsonl`: Pending/approved/rejected evolution queue (`CREATE_CRITERION`, revisions, anchor additions).
   - `meta.json`: Store metadata & timestamps.
-  - `.no-workspace-seed`: Flag file written by `noDemo: true` (`--no-demo`) to suppress the 10 built-in demo papers so real users start cleanly.
+  - `.no-workspace-seed`: Compatibility flag written by `noDemo: true` (`--no-demo`). Fresh workspaces already start empty.
 - **Review Workspace** (`<dataDir>/workspace/`):
   - `papers.json`: Paper queue metadata (`seed` vs `uploaded`), review status, saved annotations.
   - `pdfs/`: Imported PDF originals.
-  - `pages/`: Cached rendered PNG pages (`renderPdfPage`).
+  - `pages/`: Cached rendered PNG pages and plot crops.
   - `exports/`: Generated reviewed PDFs stamped with uniform `Advisor` native highlights + sticky notes.
 
 ---
@@ -117,7 +124,7 @@ advisor-memory-engine/
 1. **Conversational Onboarding & Domain Subsetting (`packs.js` + `host.mjs`)**:
    - Inspect available domain packs and local library/Python readiness via `advisor_list_packs`.
    - Start clean (`mode: 'empty'`), mount an entire domain pack (`mode: 'pack'`), or extract a **selective 2-hop polarity-closed subgraph** (`includeCriteriaIds`, `includeKeywords`) — automatically pulling every `Anchor`, `Concept`, `Stance`, and `Episode` linked via `TRIGGERS_BLOCK`, `SATISFIES_PASS`, `IGNORED_WHEN`, `GROUNDED_IN`, or `SUPERSEDES` so criteria never lose their positive/negative contrast examples.
-   - Hot-reload the live DSH Agent prompt cache (`renderCache.clear()`) immediately upon install; optionally suppress demo papers (`noDemo: true`), purge existing demo items while keeping real uploads (`clearDemoPapers: true`), or bootstrap `.venv` + PyMuPDF (`setupPython: true`).
+   - Hot-reload the live DSH Agent prompt cache (`renderCache.clear()`) immediately upon install; optionally suppress demo papers (`noDemo: true`), remove entries without a PDF path only when requested (`clearDemoPapers: true`), or bootstrap `.venv` + PyMuPDF (`setupPython: true`).
 2. **Pre-Agent Historical Review Discovery & Batch Ingestion (`pdf_ingest.js` + `workspace_pdf.py`)**:
    - `advisor_discover_history`: Recursively scans historical advisor folders (`--scan-history`), inspects PDFs to classify **real native-annotated PDFs vs. unannotated clean PDFs** (avoiding wasting LLM tokens on clean papers), pairs same-basename clean originals (`cleanPdf`) and review text/Markdown files (`reviewText`), and ignores cache/trash directories.
    - `advisor_ingest_pdf`: Supports single `inputPath` OR batch `inputPaths` arrays, multi-modal VLM crop inspection (native Mac Preview highlights/notes, optional pixel-diff against `cleanPdf`, flattened ink detection, `maxCropsPerDoc` defaulting to `30` for long theses, `privacyMode: 'standard' | 'redact_excerpts'`), outputting structured `PENDING` proposals in `proposals.jsonl`.
@@ -128,8 +135,12 @@ advisor-memory-engine/
    - `agent/turn-stopping` hook automatically extracts candidate preference deltas from conversation turns (`reviewProposalPrompt`) and queues them as `PENDING` proposals.
    - Explicit tools `advisor_recall`, `advisor_propose`, and `advisor_decide_proposal` allow direct querying, manual proposal authoring, and one-shot approval/rejection.
 5. **Interactive 2-Page Editorial Review Workspace (`viewer/` + `dsh/viewer-routes.mjs`)**:
-   - **Page 1 (Overview)**: 3D interactive knowledge graph (`graph3d.js`, node labels hidden unless hovered/selected for clarity), Ferris-wheel dual review/proposal queue (`ferris.js`), instant drag/drop or file-picker PDF upload (raw binary up to `256 MB`).
-   - **Page 2 (PDF Review Workspace)**: High-DPI GPU-composited zoom + macOS trackpad pinch-zoom (`pdf-review.js`), dynamic SVG leader lines connecting highlighted PDF bboxes to structured AI/Manual cards, 3-channel **body-only** auto-review (`auditPdf` + `callLlm` + TF-IDF scorer, excluding Cover/TOC/References, triggered with `force: true` on re-run), inline annotation editing, `Finalize Review & Update Memory`, and **`Export Reviewed PDF`** (one-click `Advisor` native PDF generation with `Open PDF`, `Reveal in Finder`, or `Download Copy`, plus conversational export via `advisor_export_pdf`).
+   - **Page 1 (Overview)**: 3D interactive knowledge graph (`graph3d.js`, node labels hidden unless hovered/selected for clarity), Ferris-wheel dual review/proposal queue (`ferris.js`), drag/drop or file-picker PDF upload with raw binary streaming.
+   - **Page 2 (PDF Review Workspace)** supports trackpad zoom, linked evidence, inline annotation editing, `Finalize Review & Update Memory` and `Export Reviewed PDF`. A forced rerun replaces generated suggestions and retains manual notes.
+6. **Edition 8 manuscript review**:
+   - The primary model checks complete text and layout. It independently inspects page images when enabled. The engine can calibrate vector plot axes and compare the two models' crop readings with PDF geometry. Differences between visible marks and summary statistics require checking sample definitions.
+   - The protocol checks distinguish simulated and physical trials, controller inputs and measured outputs, and training, validation and evaluation data. Scope edits retain source references. The Viewer exposes model disagreements, checked passages and the reasons for edits in **Experimental scope**.
+   - Inspect `reviewCoverage` for unread pages, unavailable checks and unresolved candidates. Keep these separate from supported draft comments. Scope checks focus on English robotics manuscripts and can miss other wording or data in unavailable supplements.
 
 ---
 
@@ -139,7 +150,7 @@ advisor-memory-engine/
 When a user says *"install advisor-memory"*, *"configure my review preferences"*, or *"import my past annotated papers"*:
 1. **Inspect State**: Call `advisor_list_packs()` with `{}`. Check `packs` list, current `store` counts (`nodes`, `edges`, `proposals`), and `python` environment status.
 2. **Consult User Briefly** (do not guess domain or destructive flags):
-   - Show available domain packs (6 `v2.1.0` high-precision packs totaling 127 criteria, 430 anchors, 699 nodes, 562 edges across `robotics-embodied-ai`, `llm-reasoning`, `vision-multimodal`, `ai-systems-kernels`, `generative-world-models`, `theory-interpretability`).
+   - Show [seven available packs](packs/README.md), including six `v2.1.0` packs and the optional `robotics-embodied-ai-global` full-manuscript variant (`2.1.0-global.1`).
    - Ask if they want: (a) full domain pack, (b) filtered subset by keywords/criteria IDs, or (c) clean empty start (`mode: 'empty'`). Also ask if they want to hide demo papers (`noDemo: true`) and install Python support (`setupPython: true`) if missing.
 3. **Install / Configure**:
    - Example (robotics partial subset for a real advisor):
@@ -149,19 +160,21 @@ When a user says *"install advisor-memory"*, *"configure my review preferences"*
        "packId": "robotics-embodied-ai",
        "includeKeywords": ["vla", "sim-to-real", "manipulation"],
        "noDemo": true,
-       "clearDemoPapers": true,
        "setupPython": true
      }
      ```
    - Never set `force: true` unless the user explicitly confirmed overwriting an existing non-empty `nodes.jsonl`.
 4. **Auto-Discover & Ingest Historical Reviews (if user provides a folder path)**:
    - Step 4a: Call `advisor_discover_history({ "rootPath": "<user_folder>" })`.
-   - Step 4b: Summarize the returned annotated PDFs vs. clean PDFs vs. review texts; ask the user to confirm the selected list.
+   - Step 4b. Verify the selected files and the authorized model route. Historical ingestion can send annotation crops and review text to the primary provider even in a dry run. The workspace visual review switch does not control this path.
    - Step 4c: Call `advisor_ingest_pdf({ "inputPaths": [...confirmed_paths...], "detectFlattened": true })` (if single pair with clean baseline or review text, pass `inputPath`, `cleanPdf`, `reviewText`). Set `dryRun: true` if user wants a preview first.
 5. **Confirm Pending Proposals**:
    - Report the generated `PENDING` proposals clearly (or direct user to the Viewer Overview queue) and apply approvals with `advisor_decide_proposal({ "id": "<proposal_id>", "approve": true|false })`.
 
 ### Playbook B: Auditing, Reviewing & Exporting a New Paper PDF
+
+Before Auto Review, verify that every selected provider is authorized for the manuscript. The primary and peer may each receive the complete text, layout, criteria and draft questions in multiple requests. Visual review sends rendered pages to the primary model and may send the same plot crops to both providers. DSH may retain attachments. Protect workspace originals, rendered images, annotations, source quotes and exported files.
+
 1. **Fast Structural Self-Audit**: Run `advisor_audit_pdf({ "inputPath": "/abs/path/to/paper.pdf" })`. Surface any duplicate figures, tiny fonts (`< 7.2 pt`), or crowded layouts before deep reading.
 2. **Criterion-Grounded Review**: Call `advisor_recall({ "query": "<paper topic / method / claims>" })` and review against `MUST_BLOCK`, `SHOULD_RAISE`, and `TIER2_RADAR` cards plus contrast anchors.
 3. **Interactive Visual Review & Native PDF Export**:
@@ -202,18 +215,25 @@ When a user says *"install advisor-memory"*, *"configure my review preferences"*
 - `npm run doctor` — Inspect cross-platform Node/Python/PyMuPDF/Pillow readiness and actionable OS install hints.
 - `npm run setup:advisor -- [--list-packs] [--pack <id>] [--empty] [--no-demo] [--setup-python] [--doctor] [--force]` — CLI initializer (`postinstall` runs `--postinstall` automatically to configure `.venv` if Python/`uv` is available).
 - `npm run viewer -- --port 4173 --dir ~/.dsh/advisor-memory` — Launch standalone local viewer on `127.0.0.1` (HTTP-only, non-DSH preview; do not leave running unrequested inside agent turns).
-- `npm run install:integration` / `npm run check` / `npm run uninstall` — DSH integration installer (`installer/install.mjs`).
+- For authorized native installation on DSH Desktop `0.2.1-rc.2`, follow [AGENT_INSTALL.md](AGENT_INSTALL.md). The package declares `dsh.bundle.patch` and exports `dsh/host.mjs`. A source checkout and tests can run without changing the Desktop profile.
+- `npm run install:integration`, `npm run check` and `npm run uninstall` target only the legacy `dsh-onebot-qq` bridge.
+- npm postinstall can clean legacy demo entries and configure Python. Set `ADVISOR_SKIP_POSTINSTALL=1` to skip these actions.
 - Python ingestor tests (use isolated `.venv`): `<venv>/bin/python -m unittest discover -s pdf-ingestor/tests -v`.
 
 ### Cordis Config (`cordis.patch.yml` & `dsh/config.mjs` `CONFIG_SPEC`)
-- `enabled` (`true`), `dataDir` (`""` -> `~/.dsh/advisor-memory`), `recallAllActive` (`true`; set `false` + `MEM_BASE_URL` + `MEM_EMBED_MODEL` [+ `MEM_API_KEY`] for semantic vector recall), `reviewTopK` (`6`, `0` = unlimited offline bilingual BM25 Top-K routing preserving all `MUST_BLOCK` rules), `reviewMode` (`false`), `debugLog` (`false`), `taskTimeoutMs` (`120000`; ingest/VLM auto-extends to `>= 240000`), `budgetTokens` (`0`), `reasoningEffort` (`"off"`), `provider` (`""`), `model` (`""`).
+- `enabled: true`, `dataDir: ''` (defaults to `~/.dsh/advisor-memory`), `reviewMode: false`, `debugLog: false`, `budgetTokens: 0` and `reasoningEffort: 'off'`.
+- `recallAllActive: true` with `reviewTopK: 6` enables offline bilingual BM25 routing in chat. Set `reviewTopK: 0` to recall all active cards. For semantic retrieval, set `recallAllActive: false` and configure `MEM_BASE_URL`, `MEM_EMBED_MODEL` and any required `MEM_API_KEY`.
+- Empty `provider` and `model` follow the current selection. The workspace captures one selection for each manuscript review.
+- `peerModel: 'auto'` pairs `deepseek-v4.1-flash-1017` and `qwen3.8-flash` in either direction. Other primary models require a distinct peer model ID for independent checks. Empty `peerProvider` reuses the primary provider. Register both routes in DSH before dual review.
+- `visualReview: true` enables page and plot images. Set `visualReview: false` for text and `peerModel: ''` to disable peer requests. These switches are independent.
+- `taskTimeoutMs: 120000` applies to visual and peer review calls and background extraction. Historical PDF ingestion uses at least 240,000 ms per call.
 
 ---
 
 ## 8. Common Agent Pitfalls & Diagnostics
 
-- **Test artifact hygiene when packing**: Running `npm test` or `python -m unittest` creates temporary files (`engine/.tmp`, `__pycache__`). Delete temporary test artifacts before running `npm pack --cache /tmp/npm-cache` rather than editing source files after verification.
-- **VLM Multimodal Payload Compatibility**: `makeIngestLlmCaller()` in `dsh/host.mjs` tries `{ type: 'image', data, mimeType }` first and falls back to OpenAI-compatible `{ type: 'image_url', image_url: { url: 'data:...' } }` when non-timeout errors occur.
-- **Python Missing in Sandbox / Fresh Machine**: If `advisor_list_packs` reports `python.ready: false` (or PyMuPDF missing), tell the user or pass `setupPython: true` to `advisor_install_pack` instead of silently failing PDF page rendering or export.
+- **Test artifact hygiene when packing**: Running `npm test` or `python -m unittest` creates temporary files (`engine/.tmp`, `__pycache__`). Check `npm pack --dry-run --ignore-scripts` for unintended files before packaging.
+- **Image routes.** Workspace review checks `llm.prepareCall` for image input and `attachments.admitPromptContent` for retained images. Historical ingestion separately supports inline images with an `image_url` fallback.
+- **Python Missing in Sandbox / Fresh Machine**: If `advisor_list_packs` reports `currentStatus.pythonReady: false` (or PyMuPDF missing), tell the user or pass `setupPython: true` to `advisor_install_pack` instead of silently failing PDF page rendering or export.
 - `GET /advisor-memory/papers`: Default queue starts **completely empty (`[]`)** on fresh installs (`ReviewWorkspace` defaults `seed: false`; built-in demo manuscripts are no longer pre-populated).
 - `workspace_pdf.py` + `review_workspace.js`: Handles rotated pages (90/180/270°), non-zero `CropBox` origins, 2-column reading order, password-protected PDF errors, scanned/garbled CMap warnings (`textWarning`), giant A0 poster PNG pixel clamping (`<= 2400px`), hyphenated word-break highlight fallback, owner-permission unlock on export, Chinese headings, and Chinese bigram matching.

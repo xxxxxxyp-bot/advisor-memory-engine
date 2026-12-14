@@ -1,0 +1,31 @@
+{
+  "id": "robotics-embodied-ai-global",
+  "version": "2.1.0-global.1",
+  "name": "Robotics & Embodied AI (full-manuscript extraction)",
+  "summary": "Derived from 348 full manuscripts and peer reviews.",
+  "domains": [
+    "robotics",
+    "embodied-ai",
+    "tactile-sensing",
+    "manipulation",
+    "vla",
+    "3d-vision",
+    "sim-to-real"
+  ],
+  "stats": {
+    "nodes": 105,
+    "edges": 82,
+    "concepts": 20,
+    "stances": 4,
+    "criteria": 21,
+    "anchors": 60,
+    "mustBlock": 0
+  },
+  "files": [
+    "nodes.jsonl",
+    "edges.jsonl",
+    "proposals.jsonl",
+    "meta.json"
+  ],
+  "license": "MIT"
+}

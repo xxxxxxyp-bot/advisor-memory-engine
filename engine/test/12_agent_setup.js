@@ -46,7 +46,7 @@ describe('Conversational DSH Agent setup & history auto-discovery', () => {
     const engine = await MemoryEngine.open({ dir });
     const listed = packs.listPacks({ store: engine.store, dataDir: dir });
     assert.equal(listed.currentStatus.totalNodes, 0);
-    assert.equal(listed.packs.length, 6);
+    assert.deepEqual(listed.packs.map(p=>p.id).sort(),require('../../packs/registry.json').packs.map(p=>p.id).sort());
     const rob = listed.packs.find(p => p.id === 'robotics-embodied-ai');
     assert.ok(rob && rob.criteriaCatalog.length === 22);
 

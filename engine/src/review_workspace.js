@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const exec = require('node:util').promisify(require('node:child_process').execFile);
+const {reviewManuscript} = require('./global_review');
 const retrieval = require('./retrieve');
 const pdfIngest = require('./pdf_ingest');
 const pythonEnv = require('./python_env');
@@ -45,215 +46,11 @@ async function python(args) {
     maxBuffer: 128 * 1024 * 1024
   });
 }
-const STOP_WORDS = new Set([
-  'with','that','this','from','have','when','must','check','should','report','paper','their','each','than',
-  'method','methods','model','models','data','learning','thesis','study','results','result','system','systems',
-  'table','figure','chapter','section','proposed','approach','based','using','used','show','shown','shows',
-  'analysis','problem','performance','experiment','experiments','experimental','evaluation','comparison','compare',
-  'different','multiple','across','under','within','between','without','given','other','where','which','these',
-  'those','about','after','before','while','because','whether','through','during','however','further','also',
-  'more','most','some','such','only','into','over','been','were','will','would','could','does','make','many',
-  'much','well','high','large','small','time','work','task','tasks','case','cases','part','level','type','form',
-  'number','value','values','order','point','points','state','space','field','feature','features','image','images',
-  'object','objects','robot','robots','robotic','criteria','criterion','condition','evidence','claim','claims'
-]);
-const FRONT_BACK_HEADING_RE = /^\s*(?:abstract|declaration|acknowledg(?:e)?ments?|list\s+of\s+(?:figures|tables|abbreviations|algorithms|symbols)|table\s+of\s+contents|contents|dedication|references|bibliography|appendix|摘\s*要|目\s*录|插图清单|附表清单|符号说明|缩略语|致\s*谢|参考文献|声\s*明|独创性声明|攻读学位期间|附\s*录)\b/i;
-const TOC_LEADER_RE = /(?:\.{4,}|…{2,})\s*\d+\s*$/m;
-const FIG_CAP_RE = /(?:Figure|Fig\.|Table|图|表)\s*\d+/i;
-const ZH_STOP_PAIRS = new Set(['我们','论文','方法','模型','实验','结果','分析','研究','通过','采用','提出','验证','对比','提升','表明','基于','针对','进行','可以','具有','问题','设计','系统','结构','内容','章节','所示']);
-
-function tokenizeTrigger(text) {
-  const raw = String(text || '').toLowerCase();
-  const en = (raw.match(/[a-z]{4,}/g) || []).filter(w => !STOP_WORDS.has(w));
-  const zh = [];
-  for (const seg of (raw.match(/[\u3400-\u9fff]{2,}/g) || [])) {
-    if (seg.length <= 4) {
-      if (!ZH_STOP_PAIRS.has(seg)) zh.push(seg);
-    }
-    for (let i = 0; i <= seg.length - 2; i++) {
-      const bi = seg.slice(i, i + 2);
-      if (!ZH_STOP_PAIRS.has(bi)) zh.push(bi);
-    }
-  }
-  return [...new Set([...en, ...zh])];
-}
-
 function pinX(block) {
   const right = (Number(block?.x) || 0.09) + (Number(block?.w) || 0.82);
   return Math.min(0.95, Math.max(0.12, Number(right.toFixed(3))));
 }
 
-function isFrontOrBackPage(page) {
-  const text = (page.textBlocks || []).map(b => b.text || '').join('\n');
-  const lines = text.split(/\r?\n/);
-  const firstLines = lines.slice(0, 6).join('\n');
-  if (FRONT_BACK_HEADING_RE.test(firstLines)) return true;
-  const leaderLines = lines.filter(l => TOC_LEADER_RE.test(l)).length;
-  if (leaderLines >= 2) return true;
-  const numberedRefs = lines.filter(l => /^\s*\[\d{1,3}\]\s+\S/.test(l)).length;
-  const yearParenHits = (text.match(/\(\d{4}[a-z]?\)/g) || []).length;
-  return numberedRefs >= 3 || (numberedRefs >= 2 && yearParenHits >= 3);
-}
-
-function selectBodyCandidates(pages, audit) {
-  const isLongDoc = pages.length >= 6;
-  const mainChaps = audit?.chapter_balance?.main_chapters || [];
-  const mainPageSet = new Set();
-  for (const ch of mainChaps) {
-    for (let p = Number(ch.start_page); p <= Number(ch.end_page); p++) mainPageSet.add(p);
-  }
-
-  let eligiblePages = pages.filter(p => {
-    if (!isLongDoc) return true;
-    if (p.pageNumber === 1) return false;
-    if (mainPageSet.size > 0 && !mainPageSet.has(p.pageNumber)) return false;
-    return !isFrontOrBackPage(p);
-  });
-  if (isLongDoc && !eligiblePages.length) {
-    eligiblePages = pages.filter(p => p.pageNumber > 1 && !isFrontOrBackPage(p));
-  }
-  if (!eligiblePages.length) eligiblePages = pages;
-
-  const pageNumSet = new Set(eligiblePages.map(p => p.pageNumber));
-  const candidates = [];
-  for (const page of eligiblePages) {
-    for (let idx = 0; idx < (page.textBlocks || []).length; idx++) {
-      const b = page.textBlocks[idx];
-      const txt = String(b.text || '').trim();
-      if (isLongDoc) {
-        if (txt.length < 45 || b.y < 0.05 || b.y > 0.94 || TOC_LEADER_RE.test(txt)) continue;
-      } else {
-        if (txt.length < 16 || b.y < 0.04 || b.y > 0.95) continue;
-      }
-      candidates.push({ pageNumber: page.pageNumber, blockIndex: idx, block: b, lower: txt.toLowerCase() });
-    }
-  }
-  if (isLongDoc && !candidates.length) {
-    for (const page of eligiblePages) {
-      for (let idx = 0; idx < (page.textBlocks || []).length; idx++) {
-        const b = page.textBlocks[idx];
-        const txt = String(b.text || '').trim();
-        if (txt.length >= 30 && b.y >= 0.05 && b.y <= 0.94) {
-          candidates.push({ pageNumber: page.pageNumber, blockIndex: idx, block: b, lower: txt.toLowerCase() });
-        }
-      }
-    }
-  }
-  return { eligiblePages, pageNumSet, candidates };
-}
-
-function findAnchorOnPage(pages, pageNum, preferFigure = false) {
-  const page = pages.find(p => p.pageNumber === pageNum);
-  const blocks = (page?.textBlocks || []).filter(b => b.y >= 0.06 && b.y <= 0.93 && String(b.text || '').trim().length >= 16);
-  if (preferFigure) {
-    const fig = blocks.find(b => FIG_CAP_RE.test(b.text));
-    if (fig) return fig;
-  }
-  const body = blocks.find(b => String(b.text || '').trim().length >= 50) || blocks[0];
-  return body || { text: `Page ${pageNum}`, x: 0.92, y: 0.18, w: 0.02, h: 0.05 };
-}
-
-function auditAnnotations(audit, pages, pageNumSet, pageCounts) {
-  if (!audit) return [];
-  const isLongDoc = pages.length >= 6;
-  const inBody = pg => !isLongDoc || pageNumSet.has(pg) || pg > 1;
-  const out = [];
-  const bump = pg => pageCounts.set(pg, (pageCounts.get(pg) || 0) + 1);
-  const canPlace = pg => (pageCounts.get(pg) || 0) < 2;
-
-  for (const dup of (audit.duplicate_figures || []).slice(0, 3)) {
-    const pg = dup.page_a;
-    if (!inBody(pg) || !canPlace(pg)) continue;
-    const b = findAnchorOnPage(pages, pg, true);
-    const chA = dup.chapter_a ? ` (${dup.chapter_a})` : '';
-    const chB = dup.chapter_b ? ` (${dup.chapter_b})` : '';
-    out.push({
-      ...annotation(pg, { ...b, x: pinX(b) }, `Visual Figure Audit: Detected ${dup.match_type} figure match between p.${dup.page_a}${chA} and p.${dup.page_b}${chB} (${dup.size}). Verify whether figure reuse is intentional and clearly cross-referenced.`),
-      severity: 'SHOULD_RAISE',
-    });
-    bump(pg);
-  }
-
-  const tinySorted = [...(audit.tiny_font_pages || [])]
-    .filter(x => x.min_size_pt < 6.8 && inBody(x.page))
-    .sort((a, b) => a.min_size_pt - b.min_size_pt || b.tiny_span_count - a.tiny_span_count);
-  for (const tf of tinySorted.slice(0, 3)) {
-    if (!canPlace(tf.page)) continue;
-    const b = findAnchorOnPage(pages, tf.page, true);
-    const chap = tf.chapter ? ` in ${tf.chapter}` : '';
-    const samples = (tf.sample_labels || []).slice(0, 3).join(', ');
-    out.push({
-      ...annotation(tf.page, { ...b, x: pinX(b) }, `Figure Legibility Audit: Detected ${tf.tiny_span_count} tiny vector text spans down to ${tf.min_size_pt}pt${chap}${samples ? ` (e.g. "${samples}")` : ''}. Increase label font size for print/screen readability.`),
-      severity: 'TIER2_RADAR',
-    });
-    bump(tf.page);
-  }
-
-  for (const df of (audit.dense_figure_candidates || []).filter(x => inBody(x.page)).slice(0, 2)) {
-    if (!canPlace(df.page)) continue;
-    const b = findAnchorOnPage(pages, df.page, true);
-    out.push({
-      ...annotation(df.page, { ...b, x: pinX(b) }, `Figure Density Audit: Dense figure layout on p.${df.page} (${(df.reasons || []).join(', ')}). Check whether multi-panel subfigures need clearer spacing or splitting.`),
-      severity: 'TIER2_RADAR',
-    });
-    bump(df.page);
-  }
-
-  for (const tc of (audit.chapter_balance?.thin_chapters || []).slice(0, 2)) {
-    if (FRONT_BACK_HEADING_RE.test(String(tc.title || '').replace(/^[\d.\s]+/, ''))) continue;
-    const pg = tc.start_page;
-    if (!canPlace(pg)) continue;
-    const b = findAnchorOnPage(pages, pg, false);
-    const med = audit.chapter_balance?.median_pages || '?';
-    out.push({
-      ...annotation(pg, { ...b, x: pinX(b) }, `Structure Balance Audit: Chapter "${tc.title}" spans ${tc.page_count} page(s) vs thesis median ${med} pages. Verify experimental depth and technical substance match other chapters.`),
-      severity: 'SHOULD_RAISE',
-    });
-    bump(pg);
-  }
-  return out;
-}
-
-async function llmAnnotations(paper, candidates, cards, callLlm) {
-  if (typeof callLlm !== 'function' || !paper.pdfPath || !candidates.length || !cards.length) return [];
-  const step = Math.max(1, Math.floor(candidates.length / 36));
-  const sample = [];
-  for (let i = 0; i < candidates.length && sample.length < 36; i += step) sample.push(candidates[i]);
-  const criteriaSummary = cards.filter(c => c.criterion.severity !== 'IGNORE').map(({ criterion: c }) => ({
-    id: c.id, severity: c.severity, content: c.content, triggerCondition: c.triggerCondition || '',
-  }));
-  const passages = sample.map(c => `[p${c.pageNumber}#${c.blockIndex}] ${c.block.text.slice(0, 360)}`).join('\n\n');
-  const prompt = [
-    'Review these sampled academic manuscript body passages against the active Advisor Memory criteria.',
-    'Return ONLY a JSON array of grounded findings (max 10 items, or [] if none apply).',
-    'Schema per item: {"page":number,"blockIndex":number,"criterionId":"...","severity":"MUST_BLOCK|SHOULD_RAISE|TIER2_RADAR","comment":"specific actionable critique anchored to this passage"}',
-    '',
-    'Criteria:\n' + JSON.stringify(criteriaSummary),
-    '',
-    'Passages:\n' + passages,
-  ].join('\n');
-  try {
-    const raw = await callLlm({ prompt, images: [] });
-    const match = String(raw || '').match(/\[[\s\S]*\]/);
-    if (!match) return [];
-    const parsed = JSON.parse(match[0]);
-    if (!Array.isArray(parsed)) return [];
-    const out = [];
-    for (const item of parsed.slice(0, 10)) {
-      const cand = sample.find(c => c.pageNumber === Number(item?.page) && c.blockIndex === Number(item?.blockIndex));
-      const comment = String(item?.comment || '').trim();
-      if (!cand || !comment) continue;
-      out.push({
-        ...annotation(cand.pageNumber, { ...cand.block, x: pinX(cand.block) }, comment),
-        criterionId: typeof item.criterionId === 'string' ? item.criterionId : undefined,
-        severity: ['MUST_BLOCK', 'SHOULD_RAISE', 'TIER2_RADAR'].includes(item.severity) ? item.severity : 'SHOULD_RAISE',
-      });
-    }
-    return out;
-  } catch {
-    return [];
-  }
-}
 function cleanOneLine(s) {
   return String(s || '').replace(/[\r\n\t\s]+/g, ' ').trim();
 }
@@ -328,7 +125,7 @@ class ReviewWorkspace {
   update(id,fn) {
     const all=this.ensureSeeded(), p=all.find(p=>p.id===id);
     if(!p || p.status==='finalized') throw Error('Paper missing or finalized');
-    fn(p); p.updatedAt=Date.now(); this.write(all); return p;
+    fn(p); p.updatedAt=Math.max(Date.now(), (p.updatedAt || 0) + 1); this.write(all); return p;
   }
   async ensureParsed(id) {
     const cur=this.get(id);
@@ -348,9 +145,9 @@ class ReviewWorkspace {
       if(warn) p.textWarning=warn; else delete p.textWarning;
       const inferred=inferMetadataFields(pages,metadata,p.title,'','');
       if(p.firstAuthor==='Unknown author' && inferred.firstAuthor!=='Unknown author') p.firstAuthor=inferred.firstAuthor;
-      p.updatedAt=Date.now(); this.write(all);
+      p.updatedAt=Math.max(Date.now(), (p.updatedAt || 0) + 1); this.write(all);
     } else if(parseError) {
-      p.parseError=parseError; p.updatedAt=Date.now(); this.write(all);
+      p.parseError=parseError; p.updatedAt=Math.max(Date.now(), (p.updatedAt || 0) + 1); this.write(all);
     }
     return p;
   }
@@ -399,7 +196,8 @@ class ReviewWorkspace {
     return {buffer:fs.readFileSync(file),contentType:'image/png'};
   }
 
-  async runAutoReview(id,{store,callLlm,force=false}={}) {
+  async runAutoReview(id,{store,callLlm,force=false,visualReview=callLlm?.visualReview!==false}={}) {
+    callLlm=callLlm?.forReview?.() ?? callLlm;
     const paper=await this.ensureParsed(id);
     if(paper.parseError && paper.pages.length===1 && paper.pages[0]?.title==='PDF preview unavailable') {
       throw Error(paper.parseError);
@@ -407,81 +205,36 @@ class ReviewWorkspace {
     if(paper.status!=='todo' && !force) throw Error('Already reviewed');
     let audit=null;
     if(paper.pdfPath) try { audit = await pdfIngest.auditPdf(path.join(this.dir,paper.pdfPath)); } catch {}
-    const {cards}=retrieval.reviewCards(store);
-    const {pageNumSet,candidates}=selectBodyCandidates(paper.pages,audit);
-    const isLongDoc=paper.pages.length>=6;
-    const pageCounts=new Map();
-    const generated=[...auditAnnotations(audit,paper.pages,pageNumSet,pageCounts)];
-
-    const llmHits=await llmAnnotations(paper,candidates,cards,callLlm);
-    if(llmHits.length) {
-      for(const hit of llmHits) {
-        if((pageCounts.get(hit.page)||0)>=2) continue;
-        generated.push(hit);
-        pageCounts.set(hit.page,(pageCounts.get(hit.page)||0)+1);
-      }
-    } else if(candidates.length) {
-      const df=new Map();
-      for(const c of candidates) {
-        const seen=new Set(tokenizeTrigger(c.block.text));
-        for(const t of seen) df.set(t,(df.get(t)||0)+1);
-      }
-      const N=candidates.length;
-      const scored=[];
-      for(const {criterion:c} of cards) {
-        if(c.severity==='IGNORE') continue;
-        const trigTokens=tokenizeTrigger([c.triggerCondition,c.content,...(Array.isArray(c.keywords)?c.keywords:[])].join(' '));
-        const simpleTrigger=trigTokens.length<=2;
-        const maxDfRatio=N<=2?1.0:0.35;
-        const specificTokens=simpleTrigger?trigTokens:trigTokens.filter(t=>(df.get(t)||0)/N<=maxDfRatio);
-        if(!specificTokens.length) continue;
-        let best=null;
-        const minScore=N<=5?2.5:5.5;
-        for(const cand of candidates) {
-          const hits=specificTokens.filter(t=>cand.lower.includes(t));
-          if(!hits.length) continue;
-          if(isLongDoc && !simpleTrigger && N>=3) {
-            const score=hits.reduce((sum,t)=>sum+Math.log((N+1)/((df.get(t)||0)+1)),0);
-            if(hits.length<3 && !(hits.length>=2 && score>=minScore)) continue;
-            if(!best || score>best.score) best={cand,score,hits};
-          } else {
-            if(hits.length<2 && !simpleTrigger) continue;
-            if(!best || hits.length>best.score) best={cand,score:hits.length,hits};
-          }
-        }
-        if(best) scored.push({c,best});
-      }
-      scored.sort((a,b)=>b.best.score-a.best.score);
-      const critPages=new Set();
-      let placed=0;
-      const cap=isLongDoc?8:cards.length;
-      for(const {c,best} of scored) {
-        if(placed>=cap) break;
-        const pg=best.cand.pageNumber;
-        if(isLongDoc && (critPages.has(pg) || (pageCounts.get(pg)||0)>=2)) continue;
-        generated.push({
-          ...annotation(pg,{...best.cand.block,x:isLongDoc?pinX(best.cand.block):best.cand.block.x},c.content),
-          criterionId:c.id,severity:c.severity
-        });
-        critPages.add(pg);
-        pageCounts.set(pg,(pageCounts.get(pg)||0)+1);
-        placed++;
-      }
+    const {cards,stances}=retrieval.reviewCards(store);
+    const generated=[];
+    const layout=audit ? {duplicateFigures:audit.duplicate_figures,tinyText:audit.tiny_font_pages,denseFigures:audit.dense_figure_candidates,chapterBalance:audit.chapter_balance} : {};
+    if (paper.pdfPath && fs.existsSync(path.join(this.dir,paper.pdfPath))) {
+      const result=await python(['--page-layout',path.join(this.dir,paper.pdfPath)]);
+      layout.pageText=JSON.parse(result.stdout);
+    }
+    const getImage=visualReview && layout.pageText ? async page=>{
+      const {buffer,contentType}=await this.renderPdfPage(id,page,180);
+      return {page,mimeType:contentType,data:buffer.toString('base64')};
+    } : undefined;
+    if(getImage) getImage.regions=async()=>{
+      const dir=path.join(this.dir,'pages',paper.id);
+      const {stdout}=await python(['--plot-regions',path.join(this.dir,paper.pdfPath),dir]);
+      return JSON.parse(stdout).map(({file,...region})=>({...region,image:()=>({
+        page:region.page,mimeType:'image/png',data:fs.readFileSync(path.join(dir,file)).toString('base64')
+      })}));
+    };
+    const {hits,coverage}=await reviewManuscript(paper.pages,cards,callLlm,layout,stances,getImage);
+    for(const {page,block,quote,comment,refs,rule,severity,category,rationale,visualEvidence,visualConflict,peerWarning} of hits) {
+      generated.push({...annotation(page,{...block,x:pinX(block)},comment), excerpt:quote,
+        evidenceRefs:refs, criterionId:rule?.id, severity,category,rationale,visualEvidence,visualConflict,peerWarning});
     }
 
     return this.update(id,p=>{
+      if(p.updatedAt!==paper.updatedAt) throw Error('Paper changed during review. Reload and retry.');
       if(p.status!=='todo' && !force) throw Error('Already reviewed');
       const keptManual=force?p.annotations.filter(a=>a.source==='manual'):[];
       p.annotations=[...keptManual,...generated];
-      if(!p.annotations.length && p.textWarning && p.pages[0]) {
-        p.annotations.push({
-          ...annotation(1,{x:0.88,y:0.12,text:''},p.textWarning),
-          severity:'TIER2_RADAR'
-        });
-      }
-      if(!p.annotations.length && !cards.length && !p.pdfPath && p.pages[1]?.textBlocks?.[0]) {
-        p.annotations.push(annotation(2,p.pages[1].textBlocks[0],'Include the number of independent trials for each material comparison.'));
-      }
+      p.reviewCoverage=coverage;
       p.annotations.sort(flow); p.status='waiting_for_check';
     });
   }

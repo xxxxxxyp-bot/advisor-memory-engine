@@ -7,11 +7,38 @@
 
 ---
 
+## v1.5.0 · Edition 8 实验范围与控制量
+
+- **从原文定位控制量**　[实验范围](engine/src/experimental_scope.js)和[控制器辨析](engine/src/controller_scope.js)按控制器、平台、量纲和物理角色记录证据。仿真步长、动作周期、实测计算时间分别处理。位移指令、速度限制、目标力、保护阈值、合格标准和实测峰值分开核对。设备明确复用控制律或证据不足时，保留原问题供审阅。
+- **独立核对训练数据**　双模型在全文可读且有对应实验线索时，并行检查示范来源和数量、训练与验证如何划分、评测条件是否重叠和各方法是否共用训练数据。[协议检查](engine/src/protocol_review.js)不需要“未见实体”判据。演示数据划分不清只生成复现问题，不据此断言泄漏。跨页引文只接受唯一相邻的页末与页首片段，保存两处原文。
+- **分歧与漏删**　[分歧核查](engine/src/protocol_resolution.js)复核答非所问的引文和图表统计范围。[角色核查](engine/src/protocol_roles.js)将评测相机与控制观测区分开，也将固定参数与独立训练次数区分开。模型推测被识别为依据不足时，相关提醒保留原答复与本地解释。[跨批次合并](engine/src/overlap_scope.js)只合并有同一原文和同一问题依据的内容。Viewer 的 **Experimental scope** 面板可展开查看模型答复、原文和改写记录。
+- **成本与适用范围**　复用既有双模型配置。触发时会向两个已配置的服务各增加一次完整稿件请求，有分歧或观测角色需要复核时可能再增加全文请求。关闭独立模型后不触发这些请求。新增规则主要覆盖英文机器人论文，遇到不同写法、图像内文字、补充材料或多套同名控制器时仍须人工核实。没有新增 npm 依赖或正文截断。
+- **回归**　除下方图版与原文验收外，执行 `node engine/tools/check_gripper_scope.js <edition5.json> <edition7.json> <edition8.json>` 检查夹爪类英文审稿意见中涉及的实验范围和数据划分问题，结果供人工复核。运行 `node engine/tools/replay_gripper_scope.js <edition5.json> <edition7.json> <edition8.json>` 可对相同原稿的三份回归记录复查指定类型的旧批注改写和新稿保留情况。文件由使用者在本地提供。两个工具只读，输入材料不参与新稿审阅。
+
+## Edition 7 图表标定与双模型核验
+
+- **配置与数据去向**　`peerModel: 'auto'` 在 `deepseek-v4.1-flash-1017` 和 `qwen3.8-flash` 间双向配对，其他模型不自动配对。两者均需在 DSH 注册并声明图片能力。`peerModel: ''` 关闭独立模型，`peerProvider: ''` 沿用主模型的服务商。主模型及独立模型在本轮审稿期间固定。独立模型会收到局部图版以及复核所需的完整稿件、审稿请求与相关判据。工作区的 `visualReview: false` 仅关闭图片处理。若只允许单模型文字审稿，需同时关闭独立模型。
+- **局部读图**　[图版定位](engine/src/plot_regions.py) 和 [矢量测量](engine/src/plot_geometry.py) 读取 PDF 的原生标记、刻度、图框和有效裁剪区域。可测图版按最高 540 dpi 放大。两个模型先分别读同一张局部图，均看不到另一方答案和矢量测量结果。[坐标标定](engine/src/plot_review.js) 要求至少三个有效刻度，线性与对数拟合有歧义时放弃换算。支持条件明确的 [跨图分布核验](engine/src/plot_distribution.js)，仅在所有阈值一致时显示匹配。
+- **可见点与统计范围**　标定程序对可定位的误差散点重算可见点的均方根和最大绝对值。如果差异超出容差、两个模型都识别出相同刻度和印刷值且支持差异方向，还需 [独立全文核查](engine/src/review_crosscheck.js) 确认未解释取样范围，方可生成澄清请求。可见点不代表原始试验记录。没有可用标记的曲线、纯位图、旋转页、无法分离的多子图仍可整页看图，无法获得同等级别的标定。
+- **跨批次裁决**　[去重与恢复](engine/src/reconcile_review.js) 保留合并目标、原始证据和独立实验限制。模型合并到自身、形成循环时，按原问题重审。具备原文依据的可疑删项先进入复核，缺失独立模型、来源未证实或存在不可读页时不会自动恢复。可用的独立模型还会对最终意见做 [全文复核](engine/src/review_challenge.js)。Viewer 的图表与同行审计面板记录实际覆盖和降级原因。
+- **验证**　运行 `npm test` 和 `PYTHONPATH=pdf-ingestor python3 -m unittest discover -s pdf-ingestor/tests`。已有离线回归产物时，`node engine/tools/check_gripper_multimodal.js <edition7.json> <edition5.json>` 只读验证图表、模型和证据。验收数据与参考答案不参与模型提示或业务判定。
+
+### 逐页视觉审稿与 Edition 5 文字主线
+
+工作区对可解析的原稿 PDF 默认开启 `visualReview`。需要纯文字审稿时，将插件配置中的 `visualReview` 设为 `false`。它独立于对话中的 `reviewMode`。安装时以 [cordis.patch.yml](cordis.patch.yml) 作为示例。审稿模型使用配置中的 `provider` 和 `model`，留空时跟随当前模型。
+
+- **数据流**　Edition 5 的两次科学问题发现、定量检查、全文反证及终审继续处理完整稿件。独立的读图任务使用原始 PDF 逐页渲染的 PNG，请求 180 dpi，沿用工作区长边 2400 像素的渲染保护。并发两页，逐页记录成功、无观察和失败状态。全文没有可读文本的扫描件仍需 OCR。
+- **视觉核验**　模型先只读页图，再与完整正文、版面和已有问题比对。新增批注须能定位同页原文，通过二次看图与全文答辩。图题作为地址时，仅接受同页唯一、对象类型和编号一致的图题。疑似估读造成的数值矛盾留给人工核对。图片对既有结论构成反证时提示导师核验。读图错误不会删除独立的科学检查。
+- **能力与隐私**　DSH 通过 `prepareCall` 核对图像能力，经 `attachments.admitPromptContent` 传图，图片调用沿用 `taskTimeoutMs`。模型未声明图像输入、附件被移除或流未完整结束时，界面会标记相应缺口。开启后，论文页图会交给配置的模型服务，工作区缓存 PNG，DSH 可能保留附件。图谱和批注不写入图片的 Base64。没有新增 npm 运行时依赖，也没有新增 token 或字符上限。
+- **人工审批**　展开 Visual review 可按页核对观察与复核结果。估读、未核实候选和正式意见分开展示。两条意见共用原文时，界面会提示检查是否重复。模型观察会误判坐标、公式下标和装置，尤其需要核对对数轴、子图和校准样本的统计范围。
+
+入口见 [审稿工作区](engine/src/review_workspace.js)、[全文审稿](engine/src/global_review.js)、[视觉审稿](engine/src/visual_review.js) 和 [DSH 宿主](dsh/host.mjs)。离线运行 `npm test` 可验证文字降级、页图传输、证据门控与审批界面。
+
 ## 核心特性
 
 1. **DSH 对话驱动的一站式配置（全程交给 Agent）**
-   - **`advisor_list_packs`**：列出全部 6 个可选科研领域包（Packages `v2.1.0`：`robotics-embodied-ai`、`llm-reasoning`、`vision-multimodal`、`ai-systems-kernels`、`generative-world-models`、`theory-interpretability`，合计 127 条高特异度判据、430 个对比锚点、0 `MUST_BLOCK`），以及当前记忆库 / Python PDF 环境状态。
-   - **`advisor_install_pack`**：支持全量或多包无冲突叠加挂载领域包、按 **`includeCriteriaIds` / `includeKeywords` 精准筛选引入部分判据及其闭合正反锚点**、初始化纯空白记忆库（`mode: "empty"`）、清理示例论文（`clearDemoPapers`）与自动安装 Python 环境（`setupPython`），**修改实时热生效，无需重启 DSH**；运行时通过零依赖双语 BM25 Top-K 检索（默认 `reviewTopK: 6`，始终保留 `MUST_BLOCK`）精准匹配当前稿件判据。
+   - **`advisor_list_packs`** 可查看 [7 个可选领域包](packs/README.md)、当前记忆库和 Python 环境。新增 `robotics-embodied-ai-global` 全文提取版，保留原有 6 个领域包。全部领域包合计 804 个节点、644 条边、148 条判据、490 个对比锚点，均未预设 `MUST_BLOCK`。
+   - **`advisor_install_pack`** 支持多包合并、按 `includeCriteriaIds` 或 `includeKeywords` 导入子图，以及空库初始化和 Python 环境配置。聊天默认使用双语 BM25 排序（`reviewTopK: 6`，保留 `MUST_BLOCK`），设为 `0` 可关闭条数限制。工作区全文审稿读取全部活跃判据，跳过 `IGNORE`。
    - **`advisor_discover_history`**：离线递归扫描用户提供的历史文件夹，自动甄别含批注/手写画笔的 PDF 与配套审稿文本（跳过纯空白 PDF），返回推荐导入列表。
 2. **Pre-Agent 历史工作数据无缝冷启动（`advisor_ingest_pdf` + `advisor_propose`）**
    - 直接接收 `advisor_discover_history` 选出的 `inputPaths` 列表，或单个目录/文件；支持 macOS 预览高亮/便签、Apple Pencil / GoodNotes 扁平化笔迹裁切、空白原稿差分（`cleanPdf`）以及历史 `.review.md`/`.review.txt`（`reviewText`）。
@@ -25,15 +52,12 @@
 
 ## 在 DSH 中如何安装并由 Agent 完成全部配置
 
-只需两步（仓库接入后，后续**全部配置都在 DSH 对话框里完成**）：
-
-1. 在本地终端把插件接入 DSH（`npm install` 会自动检测并配置跨平台 macOS Apple Silicon / Windows 10+ 的 Python + PyMuPDF PDF 解析环境，也可随时用 `npm run doctor` 自检）：
+1. 首次安装到 DSH Desktop `0.2.1-rc.2` 时，请先初始化 Desktop 配置并完全退出 Desktop。在确认可以修改对应配置后使用原生插件命令。
    ```bash
-   git clone https://github.com/xxxxxxyp-bot/advisor-memory-engine.git
-   cd advisor-memory-engine
-   npm install && npm run install:integration
+   dsh plugin --profile desktop add github:xxxxxxyp-bot/advisor-memory-engine
    ```
-2. 重载 DSH 后，直接在 DSH 对话框对 Agent 说：
+   宿主根据 [package.json](package.json) 加载 [Cordis 补丁](cordis.patch.yml)。`npm run install:integration` 仅用于旧版 OneBot 桥接。仅验证源码时直接运行下方测试，无须安装到 Desktop。
+2. 重新打开 Desktop，确认“导师审稿记忆”面板可用后，可以在 DSH 对话中提出以下要求。
    > “查一下你现在有哪些可选的审稿领域包和锚点；我是做 `[方向]` 的，只保留不加载示例论文的配置，帮我选好需要的锚点并准备环境；然后帮我扫描 `[历史审稿文件夹路径]` 里的历史批注文件并自动导入成候选规则。”
 
 Agent 会自动串联调用 `advisor_list_packs` → `advisor_install_pack` → `advisor_discover_history` → `advisor_ingest_pdf` 完成整套冷启动配置。
@@ -60,7 +84,7 @@ Agent 会自动串联调用 `advisor_list_packs` → `advisor_install_pack` → 
 
 ```bash
 npm test                                                                   # 运行全部 Node 引擎、Agent 工具与工作区测试
-pdf-ingestor/.venv/bin/python -m unittest discover -s pdf-ingestor/tests -v  # 运行 Python PDF 解析/笔迹聚类/审计测试
+PYTHONPATH=pdf-ingestor python3 -m unittest discover -s pdf-ingestor/tests -v  # 运行 Python PDF 解析/笔迹聚类/审计测试
 npm run viewer                                                             # 可选：独立启动本地预览服务 (4173)
 ```
 

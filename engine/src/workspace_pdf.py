@@ -206,35 +206,32 @@ def scan_history_dir(root_path, max_files=80):
 
 
 def _pick_excerpt_quads(page, excerpt, px, py):
-    clean = re.sub(r"\s+", " ", str(excerpt or "")).strip()
-    if len(clean) < 4:
+    raw = str(excerpt or "").strip()
+    if not raw:
         return []
-    dehyph = re.sub(r"(\w)-\s+(\w)", r"\1\2", clean)
-    candidates = [clean[:140]]
-    if dehyph != clean:
-        candidates.append(dehyph[:140])
-    for part in re.split(r"(?<=[.!?。；])\s+", dehyph):
-        part = part.strip()
-        if len(part) >= 12:
-            candidates.append(part[:120])
-            break
-    if len(dehyph) > 48:
-        candidates.append(dehyph[:64])
-    words = dehyph.split()
-    if len(words) >= 6:
-        candidates.append(" ".join(words[:10]))
-        candidates.append(" ".join(words[:6]))
-        if len(words) >= 8:
-            candidates.append(" ".join(words[2:8]))
-
-    for query in candidates:
+    clean = re.sub(r"\s+", " ", raw)
+    dehyph = re.sub(r"(\w)-[ \t]*\r?\n\s*(?=\w)", r"\1", raw)
+    # search_for returns separate rectangles for lines, table cells and
+    # subscripts. Keep a whole occurrence as a single annotation.
+    candidates = [clean, re.sub(r"\s+", " ", dehyph)]
+    candidates.extend(part.strip() for part in re.split(r"(?<=[.!?。；])\s+", candidates[-1]) if part.strip())
+    text = re.sub(r"\s+", " ", page.get_text("text", flags=fitz.TEXTFLAGS_SEARCH))
+    for query in dict.fromkeys(candidates):
         hits = page.search_for(query)
-        if hits:
-            best = min(
-                hits,
-                key=lambda r: ((r.x0 + r.x1) / 2 - px) ** 2 + ((r.y0 + r.y1) / 2 - py) ** 2,
-            )
-            return [best]
+        if not hits:
+            continue
+        count = text.casefold().count(query.casefold())
+        if count == 1 or len(hits) == 1:
+            return hits
+        # If the same phrase occurs in multiple columns, select the one
+        # nearest the pin. Avoid painting intervening unrelated occurrences.
+        def distance(r):
+            return (r.x1 - px) ** 2 + (r.y0 - py) ** 2
+        if count > 1 and len(hits) % count == 0:
+            size = len(hits) // count
+            groups = [hits[i:i+size] for i in range(0, len(hits), size)]
+            return min(groups, key=lambda g: min(map(distance, g)))
+        return [min(hits, key=distance)]
     return []
 
 
@@ -273,6 +270,7 @@ def export_annotated_pdf(src_pdf, spec_json, out_pdf):
     doc = _build_demo_pdf(payload) if src_pdf == "--blank" else _open_pdf_checked(src_pdf)
     author = str(payload.get("author") or "Advisor")
     placed_on_page = {}
+    highlighted = set()
 
     for item in payload.get("annotations") or []:
         pno = int(item.get("page") or 0) - 1
@@ -288,12 +286,23 @@ def export_annotated_pdf(src_pdf, spec_json, out_pdf):
 
         # Avoid identical overlapping sticky-note icons on the same page
         seen_pts = placed_on_page.setdefault(pno, [])
-        while any(abs(px - sx) < 14 and abs(py - sy) < 14 for sx, sy in seen_pts):
-            py = min(rect.y1 - 24, py + 18)
+        # Search both directions. Clamping a downward shift at the page
+        # bottom could otherwise loop forever on coincident comments.
+        original_y = py
+        for step in range(len(seen_pts) + 1):
+            positions = (original_y + 18 * step, original_y - 18 * step)
+            free = next((y for y in positions if rect.y0 <= y <= rect.y1 - 20
+                         and not any(abs(px - sx) < 17 and abs(y - sy) < 17 for sx, sy in seen_pts)), None)
+            if free is not None:
+                py = free
+                break
         seen_pts.append((px, py))
 
-        for hit in _pick_excerpt_quads(page, item.get("excerpt"), px, py):
-            hl = page.add_highlight_annot(hit)
+        hits = _pick_excerpt_quads(page, item.get("excerpt"), px, original_y)
+        key = (pno, tuple(tuple(r) for r in hits))
+        if hits and key not in highlighted:
+            highlighted.add(key)
+            hl = page.add_highlight_annot(hits)
             hl.set_colors(stroke=ADVISOR_HIGHLIGHT_COLOR)
             hl.set_info(title=author, subject="Review Comment", content=text)
             hl.update()
@@ -315,6 +324,14 @@ if len(sys.argv) >= 3 and sys.argv[1] == "--scan-history":
     print(json.dumps(scan_history_dir(sys.argv[2], max_n), ensure_ascii=False))
 elif len(sys.argv) >= 5 and sys.argv[1] == "--export":
     export_annotated_pdf(sys.argv[2], sys.argv[3], sys.argv[4])
+elif len(sys.argv) == 4 and sys.argv[1] == "--plot-regions":
+    sys.dont_write_bytecode = True
+    from plot_regions import extract_regions
+    with _open_pdf_checked(sys.argv[2]) as doc:
+        print(json.dumps(extract_regions(doc, sys.argv[3]), allow_nan=False))
+elif len(sys.argv) == 3 and sys.argv[1] == "--page-layout":
+    with _open_pdf_checked(sys.argv[2]) as doc:
+        print(json.dumps({page.number + 1: page.get_text("text", sort=True) for page in doc}))
 elif len(sys.argv) > 2:
     doc = _open_pdf_checked(sys.argv[1])
     page = doc[int(sys.argv[2]) - 1]
