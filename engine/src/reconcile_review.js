@@ -1,5 +1,6 @@
 'use strict';
 const {explicitAnswer,splitRequests}=require('./review_requests');
+const {requestPurpose}=require('./review_purpose');
 
 // A lead is eligible for a separate author reply, never for publication by
 // this check alone. Work from the printed method, not the model's paraphrase.
@@ -141,13 +142,15 @@ function relativeMetric(hit,manuscript){
   return numbers[0];
 }
 
-function sameRequest(a,b,manuscript){
+function sameRequest(a,b,manuscript,purposeReview){
   if(!a.anchor||!b.anchor||!a.comment||!b.comment)return false;
   if(a.rule&&b.rule&&a.rule.id!==b.rule.id)return false;
+  if(purposeReview&&['purpose','revisionGoal','population','experiment'].some(k=>a[k]!==b[k]))return false;
   const sameAnchor=a.anchor===b.anchor;
   if(!sameAnchor&&!(a.quote&&a.quote===b.quote&&a.refs.includes(b.anchor)&&b.refs.includes(a.anchor)))return false;
-  const lhs=splitRequests(a.comment).map(requestKey);
-  const rhs=splitRequests(b.comment).map(requestKey);
+  const key=purposeReview?requestPurpose:requestKey;
+  const lhs=splitRequests(a.comment).map(key);
+  const rhs=splitRequests(b.comment).map(key);
   if(lhs.length===rhs.length&&lhs.every(q=>rhs.includes(q))&&rhs.every(q=>lhs.includes(q)))return true;
   if(!sameAnchor||lhs.length!==1||rhs.length!==1)return false;
   const stat=relativeMetric(a,manuscript);
@@ -198,7 +201,7 @@ function consolidateParameters(records,accepted,manuscript){
   }
 }
 
-function reconcileFindings({records,accepted,manuscript}){
+function reconcileFindings({records,accepted,manuscript,purposeReview=true}){
   consolidateParameters(records,accepted,manuscript);
   for(const r of records.values()){
     if(r.pendingRestore&&r.status!=='unverified')delete r.pendingRestore;
@@ -208,7 +211,7 @@ function reconcileFindings({records,accepted,manuscript}){
   const ordered=[...accepted].sort((a,b)=>rank(b)-rank(a));
   const kept=[];
   for(const [id,hit] of ordered){
-    const duplicate=kept.find(([,other])=>sameRequest(hit,other,manuscript));
+    const duplicate=kept.find(([,other])=>sameRequest(hit,other,manuscript,purposeReview));
     if(duplicate)mergeFindings(records,accepted,id,duplicate[0]);
     else kept.push([id,hit]);
   }

@@ -1,5 +1,5 @@
 'use strict';
-const {inspectPages,integrateVision,failure}=require('./visual_review');
+const {inspectPages,integrateVision,applyVisualScope,failure}=require('./visual_review');
 const {analyzeQuantities} = require('./quantitative_review');
 const {controlFindings} = require('./control_review');
 const {splitRequests,explicitAnswer,classify} = require('./review_requests');
@@ -15,6 +15,7 @@ const {applyExperimentalScope}=require('./experimental_scope');
 const {challenge}=require('./review_challenge');
 const {editReview,verifyFinalScope,flagPendingRestores,reconcileFindings} = require('./review_editor');
 const {editorialFindings} = require('./editorial_review');
+const {readIntroduction,finishWriting}=require('./writing_review');
 
 function normalized(text) {
   return text.replace(/(\p{L})-\s*\r?\n\s*(?=\p{L})/gu, '$1').replace(/\s+/gu, ' ').trim();
@@ -152,6 +153,10 @@ function auditForReview(ask,manuscript,requests,context) {
 }
 
 async function reviewManuscript(pages, cards, callLlm, layout = {}, stances = [], getImage) {
+  return require('./document_review').reviewDocument({pages,cards,callLlm,layout,stances,getImage,reviewUnit});
+}
+
+async function reviewUnit(pages,cards,callLlm,layout,stances,getImage) {
   const blocks = new Map();
   const manuscript = {};
   const unreadPages = [];
@@ -167,7 +172,8 @@ async function reviewManuscript(pages, cards, callLlm, layout = {}, stances = []
   }
   if (!blocks.size) throw Error('No readable manuscript text. OCR the document before reviewing.');
   if (typeof callLlm !== 'function') throw Error('Full manuscript review requires a configured model.');
-  const activeCards = cards.filter(({criterion})=>criterion.severity!=='IGNORE');
+  const writing=await readIntroduction({callLlm,manuscript,cards,unreadPages,sourceQuote});
+  const activeCards = cards.filter(({criterion})=>criterion.severity!=='IGNORE' && !criterion.writingRuleId);
   const rules = activeCards.map(({criterion})=>({
     id:criterion.id, content:criterion.content, triggerCondition:criterion.triggerCondition,
     passCondition:criterion.passCondition, severity:criterion.severity
@@ -201,7 +207,7 @@ async function reviewManuscript(pages, cards, callLlm, layout = {}, stances = []
       for (const item of items) {
         const anchor=item.anchor||Object.keys(item.passages||{})[0];
         const page=blocks.get(anchor)?.page;
-        const section=page<=pages.length/2?'first':'second';
+        const section=page-pages[0].pageNumber+1<=pages.length/2?'first':'second';
         if(!sections.has(section)) sections.set(section,[]);
         sections.get(section).push(item);
       }
@@ -283,6 +289,7 @@ async function reviewManuscript(pages, cards, callLlm, layout = {}, stances = []
   const ballot = candidates.map((c,id)=>({...c,id}));
   const instructions = [
     'Adjudicate every candidate as a skeptical editor, using the complete manuscript and applicable pass conditions. Retain a materially useful, specific revision even when the underlying result is valid: identify what a reader cannot reconstruct or interpret and the smallest edit that would resolve it. Acknowledged scope resolves a scope objection but does not resolve a distinct missing protocol detail. Where a candidate couples a false premise to an independently supported reporting gap, retain only the original supported subquestion. Drop generic polishing. Return a JSON array with exactly one decision per supplied id.',
+    ...(callLlm.purposeReview!==false?['Merge only when one edit supplies the same missing information for the same regime, measurement, and operation. A causal or information handoff is distinct from testing its benefit. Respect explicit signal roles: a reference reserved for assessment is excluded from feedback. Its own calibration remains an independent question.']:[]),
     'Some issues already have a verified local finding in checkedItems. Drop only the overlapping request and preserve any separate unresolved science. Never dispute a verified calculation without explicit counterevidence. Reproducibility gaps about the deployed method or the learning protocol can stand on their own, even without a matching historical rule. Keep specific writing problems affecting meaning. Never require a missing evidentiary detail to be a numerical comparison simply because a figure or table prompted it.',
     'For every decision include id, status ("keep","drop","merge"), reason and refs (actual manuscript block IDs inspected). Write a specific reason for the disposition.',
     'Drop concerns answered elsewhere, generic desiderata and factual restatements. For an alleged overclaim quote author language that actually asserts the disputed scope. Missing an experiment is not itself an overclaim. When the scope is already explicit, drop the request to clarify it.',
@@ -630,7 +637,7 @@ async function reviewManuscript(pages, cards, callLlm, layout = {}, stances = []
       vision.warnings.push('Incomplete visual cross-check: '+failure(e));
     }
   }
-  const state={records,accepted,manuscript,blocks,unreadPages,coverage};
+  const state={records,accepted,manuscript,blocks,unreadPages,coverage,purposeReview:callLlm.purposeReview!==false};
   flagPendingRestores(state);
   await peerCrossCheck({...state,callLlm,vision:coverage.vision,coverage,sourceQuote,auditWholeComments:auditForReview,failure,
     askPeer:(instruction,extra)=>ask(instruction,extra,false,'peer-manuscript')});
@@ -647,6 +654,7 @@ async function reviewManuscript(pages, cards, callLlm, layout = {}, stances = []
   }
   applyOverlapScope(state);
   if(dual)await verifyRoles(state,{ask,sourceQuote,failure});
+  applyVisualScope(state);
   coverage.decisions=[...records.values()];
   const unverified=coverage.decisions.filter(r=>r.status==='unverified').map(r=>r.id);
   if (unverified.length) coverage.unverifiedCandidates=unverified;
@@ -655,9 +663,14 @@ async function reviewManuscript(pages, cards, callLlm, layout = {}, stances = []
   if (pending.length) coverage.incompleteRequests=pending.length;
   // Optional visual leads and explicitly pending model replies can be
   // inspected manually. Still fail closed on untraceable text citations.
-  if (!accepted.size && coverage.decisions.some(r=>needsCitationRetry(r) && !incomplete(records.get(r.targetId)) &&
-      r.source!=='visual' && !r.pendingRestore))
-    throw Error('No retained finding had verifiable manuscript references.');
-  return {hits:[...accepted.values()],coverage};
+  const missingScience=!accepted.size && coverage.decisions.some(r=>needsCitationRetry(r) && !incomplete(records.get(r.targetId)) &&
+      r.source!=='visual' && !r.pendingRestore);
+  await finishWriting(writing,{...state,callLlm,sourceQuote});
+  if(missingScience){
+    if(!accepted.size)throw Error('No retained finding had verifiable manuscript references.');
+    coverage.scienceWarning='Only writing comments were verified. Check the unresolved scientific findings.';
+  }
+  coverage.decisions=[...records.values()];
+  return {accepted,records,coverage};
 }
-module.exports = {reviewManuscript, auditWholeComments};
+module.exports = {reviewManuscript, auditWholeComments, sourceQuote};

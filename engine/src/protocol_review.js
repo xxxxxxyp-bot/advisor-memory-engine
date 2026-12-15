@@ -61,15 +61,31 @@ async function inspectProtocol({manuscript,ask,failure,models,facts}) {
   const readers=await Promise.all(models.map(async(model,index)=>{
     try {
       const rows=await ask(instruction,{leads},false,index?'peer-protocol':false);
-      const checks={};
-      for(const field of keys){
-        const matches=rows.filter(r=>r?.field===field||r?.field===leads[field].question);
+      const checks={},repair={};
+      function collect(field,answers,retry=false){
+        const matches=answers.filter(r=>r?.field===field||r?.field===leads[field].question);
         const a=matches[0];
-        if(matches.length!==1||!Object.hasOwn(manuscript,a.ref)||typeof a.reason!=='string'||!a.reason.trim())continue;
-        if(a.status==='missing'&&!leads[field].refs.includes(a.ref)&&
-            !(field in policyFields && /demonstration (?:data|trajector)/i.test(clean(manuscript[a.ref]))))continue;
+        if(matches.length!==1||typeof a.reason!=='string'||!a.reason.trim())return;
+        const ref=Array.isArray(a.ref)&&a.ref.length===1?a.ref[0]:a.ref;
+        if(typeof ref!=='string'||!Object.hasOwn(manuscript,ref))return;
+        if(a.status==='missing'&&!leads[field].refs.includes(ref)&&
+            !(field in policyFields && /demonstration (?:data|trajector)/i.test(clean(manuscript[ref])))){
+          if(!retry)repair[field]=leads[field];
+          return;
+        }
         if(['reported','missing','external','inapplicable','uncertain'].includes(a.status))
-          checks[field]={status:a.status,ref:a.ref,quote:manuscript[a.ref],reason:a.reason};
+          checks[field]={status:a.status,ref,quote:manuscript[ref],reason:a.reason};
+      }
+      for(const field of keys)collect(field,rows);
+      // Repair a wrong citation with the same reader. A rejected citation
+      // cannot become a vote just because another model found a gap.
+      if(Object.keys(repair).length){
+        try{
+          const fixed=await ask(instruction+'\nRecheck only these fields. The earlier source was outside the relevant experiment. For missing, cite a supplied ref for the same field.',
+            {leads:repair},false,index?'peer-protocol':false);
+          for(const field of Object.keys(repair))collect(field,fixed,true);
+        }catch{/* Retain every other validated answer. */}
+        return {model,checks,rechecked:Object.keys(repair)};
       }
       return {model,checks};
     }catch(e){return {model,error:failure(e),checks:{}};}

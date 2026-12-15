@@ -51,6 +51,15 @@ describe('Multimodal paper review',()=>{
       {lead:{...issue,anchor:'p2#0',quote:'Appendix'}},{verdict:'uncertain'},{verdict:'answered'},{available:'known'}];
     for(const c of cases)assert.equal((await reviewManuscript(pages,[],reviewer(c),{},[],image)).hits.length,0);
   });
+  it('preserves all observations when a page includes a labeled algorithm alongside a figure',async()=>{
+    let calls=0;
+    const result=await inspectPages(pages.slice(0,1),async()=>{
+      calls++;
+      return JSON.stringify([obs,{kind:'algorithm',label:'Algorithm 1',region:'bottom',detail:'Pseudocode.'}]);
+    },image);
+    assert.equal(calls,1);
+    assert.deepEqual(result.pages[0].observations.map(o=>o.kind),['chart','algorithm']);
+  });
   it('leaves an auditable gap for failed pages and does not store image or provider error payloads',async()=>{
     const vision=await inspectPages(pages,async({images})=>{
       if(images[0].page===2)throw Object.assign(Error('private PDF bytes'),{code:'VISUAL_REVIEW_TIMEOUT'});

@@ -10,7 +10,7 @@
 
 ```yaml
 project: advisor-memory-engine
-version: 1.5.0
+version: 1.6.0
 review_edition: 8
 repository: https://github.com/xxxxxxyp-bot/advisor-memory-engine
 license: MIT
@@ -65,7 +65,7 @@ Agents operating or modifying this codebase MUST respect these invariants:
 advisor-memory-engine/
 ├── OnlyForAI.md                  # THIS FILE: machine-facing identity, spec & playbooks
 ├── AGENT_INSTALL.md              # Human+Agent conversational onboarding script
-├── package.json                  # ESM pkg ("advisor-memory-engine" v1.5.0, "dsh-plugin" keyword), zero runtime deps, runs postinstall Python check/setup
+├── package.json                  # ESM pkg ("advisor-memory-engine" v1.6.0, "dsh-plugin" keyword), zero runtime deps, runs postinstall Python check/setup
 ├── cordis.patch.yml              # Default Cordis plugin config block (id: advisor-memory)
 ├── dsh/
 │   ├── host.mjs                  # Cordis entry (apply): registers 9 advisor_* tools, hooks systemPrompt & turn-stopping, mounts viewerRoutes
@@ -136,8 +136,9 @@ advisor-memory-engine/
    - Explicit tools `advisor_recall`, `advisor_propose`, and `advisor_decide_proposal` allow direct querying, manual proposal authoring, and one-shot approval/rejection.
 5. **Interactive 2-Page Editorial Review Workspace (`viewer/` + `dsh/viewer-routes.mjs`)**:
    - **Page 1 (Overview)**: 3D interactive knowledge graph (`graph3d.js`, node labels hidden unless hovered/selected for clarity), Ferris-wheel dual review/proposal queue (`ferris.js`), drag/drop or file-picker PDF upload with raw binary streaming.
-   - **Page 2 (PDF Review Workspace)** supports trackpad zoom, linked evidence, inline annotation editing, `Finalize Review & Update Memory` and `Export Reviewed PDF`. A forced rerun replaces generated suggestions and retains manual notes.
-6. **Edition 8 manuscript review**:
+   - **Page 2 (PDF Review Workspace)** supports trackpad zoom, linked evidence, inline annotation editing, `Finalize & Propose Memory` and `Export Reviewed PDF`. A forced rerun keeps approved comments and manual notes. Pending and rejected suggestions may be replaced. Every new suggestion requires explicit mentor review.
+6. **Edition 13 manuscript review**
+   - Separate first-reader questions from subsequent fact checks. Unresolved interface questions and structural disagreements can be routed to the mentor with the counterargument or missing evidence marked. Leave every new suggestion pending.
    - The primary model checks complete text and layout. It independently inspects page images when enabled. The engine can calibrate vector plot axes and compare the two models' crop readings with PDF geometry. Differences between visible marks and summary statistics require checking sample definitions.
    - The protocol checks distinguish simulated and physical trials, controller inputs and measured outputs, and training, validation and evaluation data. Scope edits retain source references. The Viewer exposes model disagreements, checked passages and the reasons for edits in **Experimental scope**.
    - Inspect `reviewCoverage` for unread pages, unavailable checks and unresolved candidates. Keep these separate from supported draft comments. Scope checks focus on English robotics manuscripts and can miss other wording or data in unavailable supplements.
@@ -178,8 +179,9 @@ Before Auto Review, verify that every selected provider is authorized for the ma
 1. **Fast Structural Self-Audit**: Run `advisor_audit_pdf({ "inputPath": "/abs/path/to/paper.pdf" })`. Surface any duplicate figures, tiny fonts (`< 7.2 pt`), or crowded layouts before deep reading.
 2. **Criterion-Grounded Review**: Call `advisor_recall({ "query": "<paper topic / method / claims>" })` and review against `MUST_BLOCK`, `SHOULD_RAISE`, and `TIER2_RADAR` cards plus contrast anchors.
 3. **Interactive Visual Review & Native PDF Export**:
-   - User reviews in Web Viewer (`/advisor-memory/viewer`), runs `Re-run Auto Review` / edits manual notes / clicks `Finalize Review & Update Memory`.
-   - To export from chat, call `advisor_export_pdf({ "title": "<partial title>" })` (or omit args to export the most recently confirmed/updated paper to `~/Downloads/<slug>-reviewed.pdf`).
+   - User reviews in Web Viewer (`/advisor-memory/viewer`), runs `Re-run Auto Review` / edits manual notes / clicks `Finalize & Propose Memory`.
+   - Leave all suggestions pending for the mentor. Never change statuses on their behalf. Changing approved text reopens review. Finalization proposes memory changes for separate approval and does not generate a PDF.
+   - Only when the mentor requests export after reviewing every item, call `advisor_export_pdf({ "title": "<partial title>" })` (or omit args to export the most recently confirmed/updated paper to `~/Downloads/<slug>-reviewed.pdf`).
 
 ---
 
@@ -226,7 +228,9 @@ Before Auto Review, verify that every selected provider is authorized for the ma
 - Empty `provider` and `model` follow the current selection. The workspace captures one selection for each manuscript review.
 - `peerModel: 'auto'` pairs `deepseek-v4.1-flash-1017` and `qwen3.8-flash` in either direction. Other primary models require a distinct peer model ID for independent checks. Empty `peerProvider` reuses the primary provider. Register both routes in DSH before dual review.
 - `visualReview: true` enables page and plot images. Set `visualReview: false` for text and `peerModel: ''` to disable peer requests. These switches are independent.
-- `taskTimeoutMs: 120000` applies to visual and peer review calls and background extraction. Historical PDF ingestion uses at least 240,000 ms per call.
+- `purposeReview: true` enables Edition 13 purpose-aware merging and chapter isolation. With a distinct reviewer, the workspace checks assumptions, design choices, document organization and captioned graphics. The peer provider can receive images, individual chapters and the entire supplied document. Do not send instructor labels or answer keys. Treat chapters missing from an excerpt as unknown. The additional checks can be disabled with `purposeReview: false`.
+- `writingReview: true`, `writingLayers: true`, `writingSeparation: true`, and `writingGuard: true` enable [Edition 12](docs/writing-review.md). A distinct peer independently reads the opening. The primary model decides which earlier edits are needed before it sees later evidence. It receives approved private writing cases only during the full-text writing check. Inspect reader and factual verdicts separately. The guard checks the incremental value and related scientific questions. A distinct peer sees the proposed comment, justification, and cited source passages. A held edit is available in the writing audit. For earlier versions first disable `purposeReview`. Then disable `writingGuard` for Edition 11, `writingSeparation` for the Edition 10 writing path or `writingLayers` for Edition 9. Setting `writingReview: false` skips all writing checks. Use separate archives for different mentors.
+- `taskTimeoutMs: 120000` applies to writing, visual and peer review calls and background extraction. Historical PDF ingestion uses at least 240,000 ms per call.
 
 ---
 

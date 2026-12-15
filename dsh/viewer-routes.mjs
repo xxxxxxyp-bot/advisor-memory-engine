@@ -40,7 +40,7 @@ export function viewerRoutes(store,engine,invalidate=()=>{},{callLlm}={}) {
           res.setHeader('Content-Type',result.contentType); return res.end(result.buffer);
         }
         if(endpoint==='paper/export') {
-          const result=await ws.exportAnnotatedPdf(q.get('id'));
+          const result=await ws.exportAnnotatedPdf(q.get('id'),{baseUpdatedAt:q.has('baseUpdatedAt')?Number(q.get('baseUpdatedAt')):undefined});
           const ascii=result.filename.replace(/[^\x20-\x7E]+/g,'_').replace(/"/g,'');
           res.setHeader('Content-Type',result.contentType);
           res.setHeader('Content-Disposition',`attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(result.filename)}`);
@@ -77,10 +77,10 @@ export function viewerRoutes(store,engine,invalidate=()=>{},{callLlm}={}) {
           for await(const c of req) chunks.push(Buffer.isBuffer(c)?c:Buffer.from(c));
           const a=JSON.parse(Buffer.concat(chunks).toString('utf8'));
           if(endpoint==='papers') value=await ws.importPdf(a);
-          if(endpoint==='paper/auto-review') value=await ws.runAutoReview(a.id,{store,engine,callLlm,force:Boolean(a.force)});
-          if(endpoint==='paper/annotations') value=ws.saveAnnotations(a.id,a.annotations);
-          if(endpoint==='paper/finalize') value=ws.finalizeReview(a.id,{engine});
-          if(endpoint==='paper/export') value=await ws.exportAnnotatedPdf(a.id,{saveToDisk:true,outputPath:a.outputPath});
+          if(endpoint==='paper/auto-review') value=await ws.runAutoReview(a.id,{store,engine,callLlm,force:Boolean(a.force),baseUpdatedAt:a.baseUpdatedAt});
+          if(endpoint==='paper/annotations') value=ws.saveAnnotations(a.id,a.annotations,{baseUpdatedAt:a.baseUpdatedAt});
+          if(endpoint==='paper/finalize') value=ws.finalizeReview(a.id,{engine,baseUpdatedAt:a.baseUpdatedAt});
+          if(endpoint==='paper/export') value=await ws.exportAnnotatedPdf(a.id,{saveToDisk:true,outputPath:a.outputPath,baseUpdatedAt:a.baseUpdatedAt});
           if(endpoint==='paper/reveal') {
             const target=path.resolve(String(a.savedPath||''));
             const roots=[path.resolve(os.homedir(),'Downloads'),path.resolve(ws.dir,'exports')];

@@ -1,0 +1,69 @@
+{
+  "scope": "Derived aggregate statistics only. No manuscript text, review text, individual identifiers or model judgments.",
+  "cars": {
+    "source": "CaRS-50, Charles Lam and Nonso Nnamoko, 2025. Derived counts from XML step annotations.",
+    "doi": "10.17632/kwr9s5c4nk.1",
+    "url": "https://data.mendeley.com/datasets/kwr9s5c4nk/1",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "archiveSha256": "f3cd76323f1f18e8fca250aa60472a1acce934d165c7e7ee476abc1e605a19ba",
+    "documents": 50,
+    "annotatedSentences": 1297,
+    "method": "Count the first digit of each step. For order statistics, collapse adjacent equal digits within each document. A backward step decreases the digit. A revisit returns to a digit after a different digit. These counts describe order only and carry no quality judgment.",
+    "sentencesByPrefix": {
+      "1": 869,
+      "2": 140,
+      "3": 288
+    },
+    "documentsByPrefix": {
+      "1": 50,
+      "2": 45,
+      "3": 50
+    },
+    "documentsByExactPrefixSet": {
+      "13": 5,
+      "123": 45
+    },
+    "distinctCollapsedSequences": 29,
+    "documentsExactly123": 4,
+    "documentsWithBackwardStep": 45,
+    "documentsRevisitingPrefix": 45,
+    "transitionCounts": {
+      "1->2": 89,
+      "2->1": 53,
+      "2->3": 39,
+      "3->1": 35,
+      "1->3": 48,
+      "3->2": 4
+    }
+  },
+  "aries": {
+    "source": "Contains information from ARIES (Mike D’Arcy et al., 2024) which is made available under the ODC Attribution License.",
+    "url": "https://github.com/allenai/aries",
+    "publication": "https://aclanthology.org/2024.acl-long.377/",
+    "license": "ODC-BY 1.0",
+    "licenseUrl": "https://opendatacommons.org/licenses/by/1-0/",
+    "trainLabelsSha256": "ed10e805db283753f356fd76f5963591c444dcd7951a96c7b5bba26ddda1cd5d",
+    "split": "train",
+    "annotation": "synthetic",
+    "trainMappings": 3350,
+    "trainDocuments": 1489,
+    "matchedCommentIds": 3350,
+    "distinctMatchedEditIds": 2752,
+    "joinedMappings": 3350,
+    "joinedDocuments": 1489,
+    "method": "Use doc_id with comment_id and positive edit_id to join each training alignment. Search only the comment field of joined rows. Count each pattern once per mapping, and deduplicate the union. The synthetic alignments and keyword matches do not establish human endorsement, edit quality or section location.",
+    "patterns": {
+      "introduction": "/\\bintroduction\\b/i",
+      "relatedWork": "/\\brelated[ -]+work\\b/i",
+      "motivation": "/\\bmotivation\\b/i"
+    },
+    "matchingMappingsByPattern": {
+      "introduction": 34,
+      "relatedWork": 29,
+      "motivation": 68
+    },
+    "matchingMappingsAny": 125,
+    "matchingDocumentsAny": 111
+  }
+}

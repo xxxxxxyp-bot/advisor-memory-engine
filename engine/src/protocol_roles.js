@@ -45,18 +45,20 @@ async function verifyRoles(state,{ask,sourceQuote,failure}) {
   }catch(e){audit.error=failure(e);return;}
   for(const q of questions){
     const matches=rows.filter(r=>r?.key===q.key),r=matches[0];
-    const quote=matches.length===1&&Object.hasOwn(manuscript,r.ref)&&sourceQuote(manuscript[r.ref],r.quote);
+    const ref=Array.isArray(r?.ref)&&r.ref.length===1?r.ref[0]:r?.ref;
+    const quote=matches.length===1&&typeof ref==='string'&&Object.hasOwn(manuscript,ref)&&sourceQuote(manuscript[ref],r.quote);
     if(!quote||typeof r.reason!=='string'||!r.reason.trim()){
       audit.checks.push({key:q.key,verified:false});continue;
     }
-    const check={key:q.key,status:r.status,verified:true,reason:r.reason,quote,ref:r.ref};
+    const check={key:q.key,status:r.status,verified:true,reason:r.reason,quote,ref};
     audit.checks.push(check);
-    if(!q.refs.includes(r.ref)||!blocks.has(q.anchor))continue;
+    if(!q.refs.includes(ref)||!blocks.has(q.anchor))continue;
     // A claimed answer may only identify the variable or test schedule.
     // Expose this as a qualified local query, never as peer agreement.
     if(r.status==='reported'){
       const all=Object.values(manuscript).map(clean);
-      if(q.key==='observer'&&/calibrated onboard/i.test(clean(quote))&&/likely|imply|suggest|assum/i.test(r.reason)&&
+      if(q.key==='observer'&&/calibrated onboard/i.test(clean(quote))&&
+         /likely|imply|suggest|assum|sensor (?:type|identity).*(?:not (?:detailed|specified|identified)|unspecified)|calibration.*(?:word|term) ['"‘’“”]?calibrated/i.test(r.reason)&&
          !all.some(t=>/(?:onboard|observer|angle estimate).*(?:measured by|obtained from|derived from|calibrated (?:using|by|with)|encoder|supplement)|(?:sensor|encoder|camera).*(?:provides|measures|estimates).*angle/i.test(t)))
         check.residual='Instrument and calibration inferred from the name of an input.';
       if(q.key.startsWith('fits-')&&/fixed during evaluation/i.test(clean(quote))&&

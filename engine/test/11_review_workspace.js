@@ -231,7 +231,7 @@ describe('Paper review workspace',()=>{
     assert.ok(rerun.annotations.some(a=>a.id==='man-1'&&a.source==='manual'));
     assert.ok(rerun.annotations.filter(a=>a.source==='ai').every(a=>a.page>=4 && a.page<=11));
   }));
-  it('supports sourceFile streaming import, self-healing ensureParsed, and newline-free export filenames',()=>fixture(async(dir,ws)=>{
+  it('supports sourceFile streaming import, self-healing ensureParsed, and newline-free export filenames',()=>fixture(async(dir,ws,engine)=>{
     const stagePdf=path.join(dir,'streamed.pdf');
     fs.writeFileSync(stagePdf,sample());
     const p=await ws.importPdf({sourceFile:stagePdf,filename:'Multiline.pdf',title:'Visual Odometry\nUsing Dual-Band\tImaging'});
@@ -247,6 +247,9 @@ describe('Paper review workspace',()=>{
     const healed=await ws.ensureParsed(p.id);
     if(healed.pages[0]?.textBlocks?.length){
       assert.equal(healed.parseError,undefined);
+      await assert.rejects(ws.exportAnnotatedPdf(p.id,{saveToDisk:false}),/Review incomplete/);
+      await ws.runAutoReview(p.id,{store:engine.store,callLlm:async()=>'[]'});
+      ws.saveAnnotations(p.id,[{id:'title-check',source:'manual',status:'saved',page:1,x:.1,y:.2,text:'Verify the title.'}]);
       const exp=await ws.exportAnnotatedPdf(p.id,{saveToDisk:false});
       assert.ok(!/[\r\n]/.test(exp.filename),'Export filename must never contain newlines');
     }

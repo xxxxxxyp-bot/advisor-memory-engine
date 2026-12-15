@@ -1,11 +1,23 @@
 # Advisor-Memory-Engine
 
 **An evolving academic paper review memory engine and interactive review workspace for DeepSeek Harness (DSH) and research groups.**  
-Version **1.5.0** includes the **Edition 8** manuscript review pipeline, an empty JSONL memory store by default and zero npm runtime dependencies. Seven optional [domain packs](packs/README.md) provide 148 criteria and 490 contrastive anchors across 804 nodes and 644 edges. None presets a `MUST_BLOCK` rule. Chat recall uses offline bilingual BM25 ranking by default (`reviewTopK: 6`).
+Version **1.6.0** includes the **Edition 13** manuscript review pipeline, an empty JSONL memory store by default and zero npm runtime dependencies. Seven optional [domain packs](packs/README.md) provide 148 criteria and 490 contrastive anchors across 804 nodes and 644 edges. None presets a `MUST_BLOCK` rule. Chat recall uses offline bilingual BM25 ranking by default (`reviewTopK: 6`).
 
 > **[For AI Agents: OnlyForAI.md](OnlyForAI.md)** · **[中文文档](README.md)** · **[Agent Setup Playbook](AGENT_INSTALL.md)** · **[Domain Packs](packs/README.md)** · **[PDF Ingestor Guide](pdf-ingestor/README.md)**
 
 ---
+
+## Edition 13 review by revision purpose
+
+The default `purposeReview` setting preserves separate questions about information flow, explanation, comparison and scope. A second reviewer checks physical assumptions and feasible alternatives. Captioned graphics undergo a separate panel organization and legibility review. A reuse suggestion requires comparison of the actual pages. Multi-chapter excerpts with standalone chapter headings retain global page references across local readings and document-wide checks. Set this option to `false` for the Edition 12 path. Both configured providers can receive whole manuscripts and page images. Ensure the manuscript is authorized for both before enabling peer review.
+
+**Mentor review is required.** Generated suggestions start in the sidebar. Approve or reject each one. Editing reopens the decision. Once all decisions have been saved, export creates a separate copy with approved suggestions and saved manual notes only. Finalize & Propose Memory is a separate action. Applying memory proposals requires another approval. The [offline review tool](engine/tools/build_mentor_queue.js) saves local decisions without modifying the PDF or the memory store.
+
+The default `writingGuard` setting checks each proposed clarification against the strongest existing explanation and unresolved scientific questions. A distinct peer checks the wording against cited passages before publication. Disable both `purposeReview` and `writingGuard` for the Edition 11 workflow.
+
+Auto Review reads the opening sequentially. The opening reader uses L0 principles and L2 examples to decide which inferences need clarification. If any remain, one full-text writing request checks evidence and scope with L1 standards and L2 cases. Evidence found later can substantiate an earlier edit. Unverified claims stay out of the PDF. Expand **Writing review** to inspect each decision separately. Chapter reviews, figure checks and follow-up questions can add multiple requests. Reviewers can inspect disagreements and incomplete citations before deciding. Scientific and visual checks remain independent.
+
+The [guide](docs/writing-review.md) describes eight common criteria, [public revisions](docs/writing-evidence.md), published supervisory observations and [corpus counts](docs/writing-corpus-profile.json). Use a separate archive for each mentor. The full-text writing check can send approved private examples to the configured primary provider. The feedback tool reports local counts only.
 
 ## Edition 8 manuscript review
 

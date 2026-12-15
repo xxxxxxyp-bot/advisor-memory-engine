@@ -1,5 +1,6 @@
 'use strict';
 const { randomUUID } = require('node:crypto');
+const {writingRule}=require('./writing_memory');
 const severities = ['MUST_BLOCK', 'SHOULD_RAISE', 'TIER2_RADAR', 'IGNORE'];
 
 function required(value, field) {
@@ -20,6 +21,10 @@ function propose(store, input) {
   if (!severities.includes(severity)) throw Error('invalid severity');
   if (targetCriterionId && store.getNode(targetCriterionId)?.nodeType !== 'criterion') throw Error('invalid target');
   if (targetCriterionId && store.getNode(targetCriterionId)?.status !== 'active') throw Error('inactive target');
+  const priorRule=targetCriterionId && store.getNode(targetCriterionId)?.writingRuleId;
+  const writingRuleId=draftCriterion.writingRuleId ?? priorRule;
+  if ((writingRuleId && !writingRule(writingRuleId)) || (targetCriterionId && priorRule!==writingRuleId))
+    throw Error('invalid writing rule');
   const evidence = input.evidenceEpisode ?? [];
   const episodes = (Array.isArray(evidence) ? evidence : [evidence]).map(e => {
     const verdict = e.verdict === 'LGTM' ? 'PASS' : e.verdict;
@@ -30,7 +35,8 @@ function propose(store, input) {
       exception: verdict === 'PASS' && e.exception === true };
   });
   return store.saveProposal({ id: randomUUID(), status: 'pending', createdAt: Date.now(),
-    action, source:source ?? 'manual', targetCriterionId:targetCriterionId ?? null, draftCriterion: { content, severity, triggerCondition, passCondition }, grounds, episodes });
+    action, source:source ?? 'manual', targetCriterionId:targetCriterionId ?? null,
+    draftCriterion: { content, severity, triggerCondition, passCondition, ...(writingRuleId?{writingRuleId}:{}) }, grounds, episodes });
 }
 
 function decide(store, id, approve) {

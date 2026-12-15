@@ -227,7 +227,7 @@ async function reviewPrepared(ctx, options, images, timeoutMs, peer) {
 export function makeIngestLlmCaller(ctx, config, {manuscriptReview=false, selectionSnapshot}={}) {
   const current = () => selectionSnapshot ?? ctx.get?.('agentDefaultModel')?.currentSelection?.();
   const peerForReview = primary => manuscriptReview ? peerFor(primary, config.peerModel) : '';
-  const call = async ({prompt, images = [], peer=false}) => {
+  const call = async ({prompt, images = [], peer=false, stage}) => {
     const selection = current();
     const primary = config.model || selection?.model;
     const model = peer ? peerForReview(primary) : primary;
@@ -245,8 +245,11 @@ export function makeIngestLlmCaller(ctx, config, {manuscriptReview=false, select
 
     // Historical annotation ingestion also serves older inline-image adapters.
     const llm = ctx.get('llm');
-    const timeout = manuscriptReview ? undefined : Math.max(config.taskTimeoutMs, 240000);
+    const writing = manuscriptReview && stage?.startsWith('writing-');
+    const timeout = writing ? config.taskTimeoutMs : manuscriptReview ? undefined : Math.max(config.taskTimeoutMs, 240000);
     const request = {...selection, ...options};
+    if (writing) return extractWithDeadline(llm, options, timeout,
+      (llm, request) => collectStream(llm, request, {incompleteCode:'WRITING_STREAM_INCOMPLETE'}));
     if (!images.length) return extractWithDeadline(llm, request, timeout);
     const inline = images.map(({data, mimeType}) => ({type:'image', data, mimeType}));
     try {
@@ -265,6 +268,11 @@ export function makeIngestLlmCaller(ctx, config, {manuscriptReview=false, select
   if (manuscriptReview && !selectionSnapshot) call.forReview = () =>
     makeIngestLlmCaller(ctx, config, {manuscriptReview, selectionSnapshot:{...current()}});
   call.visualReview = config.visualReview;
+  call.writingReview = config.writingReview;
+  call.writingLayers = config.writingLayers;
+  call.writingSeparation = config.writingSeparation;
+  call.writingGuard = config.writingGuard;
+  call.purposeReview = config.purposeReview;
   return call;
 }
 
@@ -482,7 +490,7 @@ export function apply(ctx, rawConfig) {
         advisor_decide_proposal:'按导师明确决定审批提案',
         advisor_ingest_pdf:'从 Mac 批注 PDF（单文件、目录或自动筛选列表 inputPaths + 配套文本）导入导师个人审稿偏好提案',
         advisor_audit_pdf:'审稿前对论文 PDF 执行跨页图查重、矢量小字号、多子图密度与章节篇幅自检',
-        advisor_export_pdf:'将审阅确认后的论文导出为带原生 PDF 批注（统一导师样式）的 PDF 文件'
+        advisor_export_pdf:'导师逐条审核完成后，仅将批准的建议和已保存的手工意见导出为 PDF。不得替导师批准或绕过待审队列。'
       }[name],parameters:{type:'object',properties,required},output:{schema:{type:"object"},render:(_args,value) => [{type:"text",text:name === 'advisor_recall' ? retrieval.renderCards(value) : JSON.stringify(value)}]},execute}));
   });
   ctx.inject(['webServer'], scope => {

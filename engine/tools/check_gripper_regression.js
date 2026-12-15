@@ -7,6 +7,20 @@ const {analyzeQuantities}=require('../src/quantitative_review');
 const {controlFindings}=require('../src/control_review');
 const {explicitAnswer,splitRequests}=require('../src/review_requests');
 
+// A question about the provenance of classification trajectories is distinct
+// from re-asking how many records supplied a radial forecast. Require the
+// alternate cohort to be identifiable in both the note and its source.
+function reasksRecord(note,manuscript){
+  const t=note.text;
+  if(!/number of (?:independent )?records|how many (?:independent )?records|record counts?|记录(?:的数量|数目)|多少条记录/i.test(t))return false;
+  const source=(note.evidenceRefs||[]).map(k=>manuscript[k]||'').join(' ')
+    .replace(/(\p{L})-\s*\n\s*(?=\p{L})/gu,'$1').replace(/\s+/g,' ');
+  if(/forecast|zero.order.hold|target times|one record|预测/i.test(t))return true;
+  if(/held.out trajectories/i.test(t)&&/held.out (?:simulation )?trajectories/i.test(source)&&/F1/i.test(source))return false;
+  if(/fitting datasets|static map/i.test(t)&&/perturbation datasets/i.test(source)&&/held.out conditions/i.test(t))return false;
+  return true;
+}
+
 function checkGripper(paper,previous) {
   const manuscript=Object.fromEntries(paper.pages.flatMap(p=>p.textBlocks.map((b,i)=>['p'+p.pageNumber+'#'+i,b.text])));
   const coverage=paper.reviewCoverage, comments=paper.annotations.filter(a=>a.source==='ai'&&a.status!=='rejected');
@@ -29,7 +43,7 @@ function checkGripper(paper,previous) {
   const annotations=comments.filter(c=>c.evidenceRefs.includes(impact.anchor)&&c.text.includes(impact.missing)&&/macro[- ]F1/i.test(c.text));
   assert.equal(annotations.length,1,'Expected one supported class-metric finding');
   assert.match(annotations[0].text,/if .*same samples/i);
-  assert.ok(!comments.some(c=>/number of (?:independent )?records|how many records|confirm.*context cache|记录(?:的数量|数目)|多少条记录/i.test(c.text)));
+  assert.ok(!comments.some(c=>reasksRecord(c,manuscript)||/confirm.*context cache/i.test(c.text)));
   const controls=controlFindings(manuscript);
   assert.ok(controls.length);
   for(const f of controls)assert.ok(comments.some(c=>c.evidenceRefs.includes(f.anchor)&&c.text.includes(f.action)));
@@ -59,4 +73,4 @@ if(require.main===module) {
   if (prior) assert.ok(previous,'Expected Edition 4 in previous workspace');
   console.log(JSON.stringify(checkGripper(paper,previous),null,2));
 }
-module.exports={checkGripper};
+module.exports={checkGripper,reasksRecord};

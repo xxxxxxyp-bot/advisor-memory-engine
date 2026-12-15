@@ -41,7 +41,6 @@
 .notes .vision-observation p{width:100%;margin:0}
 
 /* The crop outline follows the same page transform as annotations and text. */
-.sheet .plot-focus{position:absolute;pointer-events:none;outline:2px solid #7c3aed;outline-offset:2px;border-radius:2px}
 .notes .plot-audit,.notes .peer-question{margin:10px 0 0;padding:10px 0 0;border-top:1px solid #ded8eb}
 .plot-audit .vision-heading{margin-top:8px}
 .plot-measured,.plot-reading{margin-top:8px;border:1px solid #e3dff0;border-radius:8px;background:white;padding:10px;color:#303448;font-variant-numeric:tabular-nums}
@@ -55,7 +54,30 @@
 .notes .plot-points{font-size:12px;margin:8px 0 0;padding:6px 0 0;border-color:#d9dde4}
 .plot-points p{font:12px/1.55 'SF Mono',monospace}
 .notes .peer-audit{padding:10px 14px;border:1px solid #99ceca;border-radius:10px;background:#f4fbfa;color:#134e4a}
+.notes .writing-review{background:#f5f8ff;border-color:#c6d6eb;color:#1e4778}
+.writing-review h4{margin:14px 0 0;font-size:12px;letter-spacing:.04em;text-transform:uppercase}
+.notes .writing-review .peer-question{border-color:#d8e2f0}
+.writing-review .peer-question blockquote{border-color:#92afd1}
 .notes .peer-question{color:#334155;border-color:#c6e2de}
 .peer-question blockquote{margin:8px 0;padding:5px 10px;background:white;border-left:3px solid #99ceca;white-space:pre-wrap}
 .peer-outcome{font-weight:600;color:#134e4a}
 .notes :is(.peer-audit,.vision-panel) summary:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.note .writing-choice{display:block;width:100%;box-sizing:border-box;color:#48665f;font-size:12px;line-height:1.45;margin:.5rem 0}
+.note select.writing-choice{border:1px solid #bed3ca;border-radius:6px;background:#f8fbf9;padding:.4rem}
+
+/* Drafts stay in the advisor's review panel until explicitly approved. */
+.reviewhead{flex-wrap:wrap}
+.reviewhead div{min-width:12rem;overflow-wrap:anywhere}
+.mentor-queue{position:sticky;top:-18px;z-index:2;display:flex;align-items:center;flex-wrap:wrap;gap:7px;background:white;border-bottom:1px solid #dbe4ed;padding:12px 0;margin:0 0 14px}
+.mentor-queue button{margin-left:auto;color:#1e40af;background:#eff6ff;border-color:#bfdbfe;font-size:12px;padding:6px 10px}
+.mentor-queue p{font-size:13px;line-height:1.45;color:#475569}
+.note-source{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0 0;border-left:2px solid #94a3b8;padding:1px 10px;color:#475569;font:14px/1.5 Georgia,serif}
+.note .decisions{flex-wrap:wrap;gap:6px;margin:6px 6px 6px 0;font-size:13px}
+.note .decisions button{padding:6px 10px}
+.note .decisions button:first-child{background:#146952;border-color:#146952;color:white}
+.note .decisions button:disabled{cursor:default}
+.note .decision-state{display:inline-block;color:#475569;font-weight:600;font-size:12px}
+.note.pending .decision-state{color:#92400e}
+.note.accepted,.note.saved{border-color:#228267}
+.note.rejected{border-color:#cbd5e1;background:#f8fafc}
+@media(max-width:760px){.mentor-queue{position:static}.mentor-queue button{margin-left:0}.note .decisions button{padding:6px 8px}}

@@ -49,8 +49,16 @@ async function editReview({ask,manuscript,records,accepted,local,rules,locate,ca
   for(const group of [opinions.filter(o=>o.request),opinions.filter(o=>o.question)]) {
     if (!group.length) continue;
     const task=group[0].request?'Translate all surviving requests and their implications into '+language+'. Never copy the input language if it differs.':'Assess every method question below independently. Each requires an explicit disposition.';
-    const resolve=async work=>ask(instruction+'\n'+task+' Return exactly one object per ID: '+work.map(o=>o.id).join(', ')+'.',
-      {rules,checkedItems:local,opinions:work},false);
+    // Some providers return the supplied integer IDs as JSON strings. Bind
+    // only canonical decimals from this batch. A string and a number for
+    // the same ID remain duplicates and must take the normal repair path.
+    const resolve=async work=>{
+      const ids=new Map(work.map(o=>[String(o.id),o.id]));
+      const result=await ask(instruction+'\n'+task+' Return exactly one object per ID: '+work.map(o=>o.id).join(', ')+'.',
+        {rules,checkedItems:local,opinions:work},false);
+      return result.map(row=>typeof row?.id==='string'&&ids.has(row.id)
+        ? {...row,id:ids.get(row.id)} : row);
+    };
     const first=await resolve(group);
     const retry=group.filter(o=>first.filter(d=>d?.id===o.id).length!==1);
     const fixes=retry.length?await resolve(retry):[];

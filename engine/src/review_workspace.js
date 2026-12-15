@@ -5,6 +5,7 @@ const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const exec = require('node:util').promisify(require('node:child_process').execFile);
 const {reviewManuscript} = require('./global_review');
+const {writingRule}=require('./writing_memory');
 const retrieval = require('./retrieve');
 const pdfIngest = require('./pdf_ingest');
 const pythonEnv = require('./python_env');
@@ -105,6 +106,35 @@ function textQualityWarning(metadata) {
   }
   return null;
 }
+function assertRevision(p,baseUpdatedAt){
+  if(baseUpdatedAt!==undefined&&p.updatedAt!==baseUpdatedAt)
+    throw Error('Paper changed. Reload to review the latest decisions.');
+}
+function approved(a){
+  return (a?.source==='ai'&&a.status==='accepted'||a?.source==='manual'&&a.status==='saved')&&
+    typeof a.text==='string'&&!!a.text.trim();
+}
+function complete(p){
+  return ['waiting_for_check','finalized'].includes(p.status)&&Array.isArray(p.annotations)&&
+    p.annotations.every(a=>approved(a)||a?.source==='ai'&&a.status==='rejected');
+}
+function requireReviewed(p){
+  if(!complete(p))throw Error('Review incomplete. Review each suggestion before exporting or finalizing.');
+}
+function protectSource(dir,dest){
+  const originals=path.resolve(dir,'pdfs');
+  if(!fs.existsSync(originals))return;
+  const parent=fs.realpathSync(path.dirname(dest)),root=fs.realpathSync(originals);
+  const target=fs.existsSync(dest)?fs.statSync(dest):null;
+  const linked=target?.nlink>1&&fs.readdirSync(root,{withFileTypes:true}).some(entry=>{
+    if(!entry.isFile())return false;
+    const original=fs.statSync(path.join(root,entry.name));
+    return original.dev===target.dev&&original.ino===target.ino;
+  });
+  if(linked||parent===root||parent.startsWith(root+path.sep)||target&&fs.realpathSync(dest).startsWith(root+path.sep))
+    throw Error('Choose an export destination outside the original manuscripts folder.');
+}
+
 class ReviewWorkspace {
   static open(dir, options) { return new ReviewWorkspace(dir,options); }
   constructor(dir,{seed=false}={}) { this.dir=path.join(dir,'workspace'); this.file=path.join(this.dir,'papers.json'); this.seed=seed && !fs.existsSync(path.join(dir,'.no-workspace-seed')); }
@@ -196,9 +226,11 @@ class ReviewWorkspace {
     return {buffer:fs.readFileSync(file),contentType:'image/png'};
   }
 
-  async runAutoReview(id,{store,callLlm,force=false,visualReview=callLlm?.visualReview!==false}={}) {
+  async runAutoReview(id,{store,callLlm,force=false,baseUpdatedAt,visualReview=callLlm?.visualReview!==false}={}) {
     callLlm=callLlm?.forReview?.() ?? callLlm;
     const paper=await this.ensureParsed(id);
+    assertRevision(paper,baseUpdatedAt);
+    if(paper.status==='finalized')throw Error('Paper already finalized');
     if(paper.parseError && paper.pages.length===1 && paper.pages[0]?.title==='PDF preview unavailable') {
       throw Error(paper.parseError);
     }
@@ -224,24 +256,33 @@ class ReviewWorkspace {
       })}));
     };
     const {hits,coverage}=await reviewManuscript(paper.pages,cards,callLlm,layout,stances,getImage);
-    for(const {page,block,quote,comment,refs,rule,severity,category,rationale,visualEvidence,visualConflict,peerWarning} of hits) {
+    for(const {page,block,quote,comment,refs,rule,writingRuleId,severity,category,purpose,reviewTrack,rationale,visualEvidence,visualConflict,peerWarning} of hits) {
       generated.push({...annotation(page,{...block,x:pinX(block)},comment), excerpt:quote,
-        evidenceRefs:refs, criterionId:rule?.id, severity,category,rationale,visualEvidence,visualConflict,peerWarning});
+        evidenceRefs:refs, criterionId:rule?.id, writingRuleId, severity,category,purpose,reviewTrack,rationale,visualEvidence,visualConflict,peerWarning});
     }
 
     return this.update(id,p=>{
       if(p.updatedAt!==paper.updatedAt) throw Error('Paper changed during review. Reload and retry.');
       if(p.status!=='todo' && !force) throw Error('Already reviewed');
-      if(force && !generated.length && coverage.incompleteRequests && p.annotations.some(a=>a.source==='ai'))
+      if(force && !generated.some(a=>!a.writingRuleId) && (coverage.incompleteRequests || coverage.scienceWarning) &&
+          p.annotations.some(a=>a.source==='ai' && !a.writingRuleId))
         throw Error('The reviewer returned incomplete replies after retry. No new comments were verified. Previous annotations were preserved. Please re-run Auto Review.');
-      const keptManual=force?p.annotations.filter(a=>a.source==='manual'):[];
-      p.annotations=[...keptManual,...generated];
+      if(force && ['partial','failed','skipped'].includes(coverage.writingReview?.status) &&
+          p.annotations.some(a=>a.source==='ai' && a.writingRuleId) && !generated.some(a=>a.writingRuleId))
+        throw Error('Writing review incomplete. Previous annotations were preserved. Please re-run Auto Review.');
+      // A rerun must not erase the mentor's edits or transfer their
+      // approval to a changed suggestion, even at the same source location.
+      const retained=force?p.annotations.filter(a=>a.source==='manual'||approved(a)):[];
+      const same=(a,b)=>a.source==='ai'&&a.page===b.page&&a.x===b.x&&a.y===b.y&&
+        a.excerpt===b.excerpt&&a.originalAiText===b.originalAiText;
+      p.annotations=[...retained,...generated.filter(a=>!retained.some(b=>same(b,a)))];
       p.reviewCoverage=coverage;
       p.annotations.sort(flow); p.status='waiting_for_check';
     });
   }
-  saveAnnotations(id,items) {
+  saveAnnotations(id,items,{baseUpdatedAt}={}) {
     return this.update(id,p=>{
+      assertRevision(p,baseUpdatedAt);
       if(p.status!=='waiting_for_check' || !Array.isArray(items)) throw Error('Invalid review');
       const ids=new Set();
       const next=items.map(a=>{
@@ -252,23 +293,39 @@ class ReviewWorkspace {
         if(old?.source==='ai') {
           if(a.source!=='ai'||!['pending','accepted','rejected','reset'].includes(a.status)) throw Error('Invalid AI decision');
           const reset=a.status==='reset';
-          return {...old,text:reset?old.originalAiText:a.text,status:reset?'pending':a.status,updatedAt:Date.now()};
+          const changed=a.text!==old.text;
+          const status=reset||changed&&old.status==='accepted'&&a.status==='accepted'?'pending':a.status;
+          const reviewedAt=['accepted','rejected'].includes(status)?
+            (old.status===status&&!changed&&old.reviewedAt||Date.now()):null;
+          return {...old,text:reset?old.originalAiText:a.text,status,reviewedAt,updatedAt:Date.now()};
         }
         if(a.source!=='manual'||!['pending','saved'].includes(a.status)) throw Error('Invalid manual note');
+        if(a.writingRuleId && (!writingRule(a.writingRuleId)||typeof a.excerpt!=='string'||!a.excerpt.trim()||a.criterionId))
+          throw Error('Choose a valid writing criterion and select its source passage.');
         return {...a,originalAiText:null,createdAt:old?.createdAt||Date.now(),updatedAt:Date.now()};
       });
       if(p.annotations.some(a=>a.source==='ai'&&!ids.has(a.id))) throw Error('Missing AI annotation');
       p.annotations=next.sort(flow);
     });
   }
-  finalizeReview(id,{engine}) {
-    if(this.get(id).status==='finalized') return this.get(id);
+  finalizeReview(id,{engine,baseUpdatedAt}) {
+    const paper=this.get(id);
+    assertRevision(paper,baseUpdatedAt);
+    if(paper.status==='finalized') return paper;
     return this.update(id,p=>{
-      if(p.status!=='waiting_for_check'||p.annotations.some(a=>a.status==='pending')) throw Error('Review incomplete');
-      for(const a of p.annotations.filter(a=>['accepted','saved'].includes(a.status))) {
+      requireReviewed(p);
+      for(const a of p.annotations.filter(approved)) {
         const source='workspace/'+id+'/'+a.id;
         if(engine.listProposals().some(v=>v.source===source)) continue;
-        engine.proposeEvolution({source,action:a.criterionId?'revise':'adopt',targetCriterionId:a.criterionId,draftCriterion:{content:a.text,severity:a.severity||'SHOULD_RAISE'},evidenceEpisode:a.excerpt?[{manuscriptExcerpt:a.excerpt,reviewComment:a.text,verdict:'BLOCK',paperMeta:{title:p.title,page:a.page}}]:[]});
+        const rule=writingRule(a.writingRuleId);
+        // Approval adds a private example. The shared teaching rule is
+        // read-only and the paper-specific comment stays in the episode.
+        const draftCriterion=rule ? {writingRuleId:rule.id,content:rule.content,triggerCondition:rule.trigger,
+          passCondition:rule.pass,severity:a.source==='manual'?'SHOULD_RAISE':a.severity} : {content:a.text,severity:a.severity||'SHOULD_RAISE'};
+        engine.proposeEvolution({source,action:a.criterionId?'revise':'adopt',targetCriterionId:a.criterionId,
+          draftCriterion,evidenceEpisode:a.excerpt?[{manuscriptExcerpt:a.excerpt,reviewComment:a.text,verdict:'BLOCK',
+            excerptVerified:!!rule && !!p.pages.find(page=>page.pageNumber===a.page)?.textBlocks?.some(b=>b.text?.includes(a.excerpt)),
+            paperMeta:{title:p.title,page:a.page,...(rule?{writingRuleId:rule.id,edition:p.edition}:{})}}]:[]});
       }
       p.status='finalized';
     });
@@ -278,17 +335,18 @@ class ReviewWorkspace {
     const all=this.ensureSeeded();
     const q=String(title||'').normalize('NFKC').toLowerCase().trim();
     const candidates=(q?all.filter(p=>p.title.normalize('NFKC').toLowerCase().includes(q)):all)
-      .filter(p=>p.status==='finalized'||p.status==='waiting_for_check')
+      .filter(p=>complete(p)&&p.annotations.some(approved))
       .sort((a,b)=>(b.pdfPath?1:0)-(a.pdfPath?1:0)||(a.status==='finalized'?0:1)-(b.status==='finalized'?0:1)||(b.updatedAt||0)-(a.updatedAt||0));
     if(!candidates.length) throw Error('No reviewed paper found to export');
     return candidates[0];
   }
-  async exportAnnotatedPdf(id,{outputPath,saveToDisk=false}={}) {
+  async exportAnnotatedPdf(id,{outputPath,saveToDisk=false,baseUpdatedAt}={}) {
     const p=this.get(id);
-    const kept=p.annotations
-      .filter(a=>a.status==='accepted'||a.status==='saved')
-      .sort(flow)
-      .map(a=>({page:a.page,x:a.x,y:a.y,excerpt:a.excerpt||'',text:a.text}));
+    assertRevision(p,baseUpdatedAt);
+    requireReviewed(p);
+    const kept=p.annotations.filter(approved).sort(flow)
+      .map(a=>({source:a.source,status:a.status,page:a.page,x:a.x,y:a.y,excerpt:a.excerpt||'',text:a.text}));
+    if(!kept.length)throw Error('No approved comments to export.');
     const expDir=path.join(this.dir,'exports');
     fs.mkdirSync(expDir,{recursive:true,mode:0o700});
     const token=randomUUID();
@@ -300,6 +358,8 @@ class ReviewWorkspace {
     const srcArg=p.pdfPath?path.join(this.dir,p.pdfPath):'--blank';
     try {
       await python(['--export',srcArg,specFile,outFile]);
+      // Discard the temporary file if someone reset a decision during rendering.
+      assertRevision(this.get(id),p.updatedAt);
       const base=cleanOneLine(p.title||'Manuscript').replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim().slice(0,80)||'Manuscript';
       const filename=`${base}_Edition${p.edition}_Reviewed.pdf`;
       if(saveToDisk || outputPath) {
@@ -307,7 +367,12 @@ class ReviewWorkspace {
         const targetDir=fs.existsSync(downloadsDir)?downloadsDir:expDir;
         const dest=outputPath?path.resolve(outputPath):path.join(targetDir,filename);
         fs.mkdirSync(path.dirname(dest),{recursive:true});
-        try { fs.renameSync(outFile,dest); } catch { fs.copyFileSync(outFile,dest); }
+        protectSource(this.dir,dest);
+        try { fs.renameSync(outFile,dest); } catch(err) {
+          if(err.code!=='EXDEV')throw err;
+          // Cross-device copies must not follow links or truncate an existing manuscript.
+          fs.copyFileSync(outFile,dest,fs.constants.COPYFILE_EXCL);
+        }
         return {ok:true,paperId:p.id,title:p.title,edition:p.edition,annotationCount:kept.length,filename,savedPath:dest};
       }
       return {buffer:fs.readFileSync(outFile),filename,contentType:'application/pdf',annotationCount:kept.length};

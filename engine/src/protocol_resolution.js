@@ -3,13 +3,15 @@
 // Resolve only contested fields and contested deletions. Neither an
 // experiment-wide answer nor two matching labels prove field availability.
 const weakAnswer={
-  shared:/\b(?:shared|matched|same)\b.*\b(?:seed|scene|initial state)|validation action error/i,
+  shared:/\b(?:shared|matched|same)\b.*\b(?:seed|scene|initial state)|validation action error|frozen .*policy/i,
+  overlap:/prespecified|predefined|paired|shared the scene|checkpoint|validation action error/i,
   split:/\b(?:checkpoint|validation action error)/i,
   closure:/displacement reference/i,
   phases:/final evaluation/i
 };
 const direct={
-  shared:/demonstration|training (?:set|data)|trained (?:on|with)|(?:training|shared) trajector/i,
+  shared:/demonstration(?! residual)|training (?:set|data)|trained (?:on|with)|(?:training|shared) trajector/i,
+  overlap:/held[- ]?out|disjoint|overlap|excluded|unseen|used (?:in|for) training|train(?:ing)? (?:set|data|conditions)/i,
   split:/partition|split|disjoint|held[- ]?out|train(?:ing)? (?:data|set|and|conditions)|validation set/i,
   closure:/gain|proportional|feedback|control law|mapped|converted|torque|tracking controller/i,
   phases:/phase duration|began|\bended|release (?:at|time)|rotation (?:at|from|lasted)|approach (?:at|lasted)/i
@@ -52,7 +54,7 @@ async function resolveProtocol(state,audit,{ask,sourceQuote,failure}){
   try{
     results=await ask([
       'Resolve disputed protocol fields against the entire manuscript. For each question, try to supply the exact answer. Do not accept an answer to a related but different field. Review each task separately. Consider figures, captions, appendices and limitations. Do not use historical examples as evidence.',
-      'For dataset sharing, identify the actual training demonstrations used across methods. For partitioning, identify the unit and allocation to each set. Evaluation pairing, validation criterion and frozen weights address different questions. For a command, distinguish the requested setpoint from the rule mapping it to actuation or force. For phase timing, check whether transitions such as release and withdrawal can be reconstructed from any supplied conditions or events. A full interval schedule is unnecessary when transitions are already reproducible.',
+      'For dataset sharing, identify the actual training demonstrations used across methods. A shared base model does not identify the demonstrations. For partitioning, identify the unit and allocation to each set. Compare evaluation conditions with those seen in training or validation. Prespecification, evaluation pairing, validation criterion and frozen weights alone cannot establish disjointness. For a command, distinguish the requested setpoint from the rule mapping it to actuation or force. For phase timing, check whether transitions such as release and withdrawal can be reconstructed from any supplied conditions or events. A post-release acceptance criterion is not a release trigger. A full interval schedule is unnecessary when transitions are already reproducible.',
       'For plot populations, look for an explicit link between visible marks and the samples used for the printed statistics. The instrument, error definition, and printed values alone cannot answer it. Do not infer a calculation error or a sampling scheme from the plot.',
       'Return a JSON array, one {key,status,ref,quote,reason} per supplied key. status is reported if you can reconstruct the requested answer, missing for a material unresolved detail, external for unavailable evidence, or uncertain. Name the answer or the precise unresolved field in reason. Cite a verbatim contiguous short quote without ellipses in one manuscript block. For missing choose a supporting block in refs. Never request a new experiment.'
     ].join('\n'),{work},false);
@@ -78,15 +80,27 @@ async function resolveProtocol(state,audit,{ask,sourceQuote,failure}){
     if(a.status==='reported'&&direct[item.key]&&!direct[item.key].test(normalize(manuscript[ref]))){
       const text=Object.values(manuscript).map(normalize).join(' ');
       if(item.key==='shared'&&/demonstration|training (?:set|data)/i.test(a.reason)&&
-          /not (?:asserted|reported|stated|specified|identify|name|say|state)|unspecified/i.test(a.reason)&&
+          /not (?:asserted|reported|stated|specified|identify|name|say|state)|never (?:states|specifies|identifies)|unspecified|unresolved/i.test(a.reason)&&
           !/(?:same|common|different|shared|identical|separate|distinct) (?:set of |training )?(?:demonstration|dataset|training data)|(?:trained|fitted) (?:on|with) (?:a |the )?(?:same|different|shared)/i.test(text))
         check.residual='training data comparability';
-      if(item.key==='closure'&&/(?:law|mapping|rule)[^.]*?(?:not given|not (?:specified|described)|unspecified|missing|unreported)/i.test(a.reason)&&
+      // A reference plus a speed limit does not link this comparison to
+      // an equation in a different controller. Require a paper-side link.
+      const citedEquation=/\b(?:eq(?:uation)?\.?|formula)\s*\(?\d+/i;
+      const borrowedLaw=item.key==='closure'&&citedEquation.test(a.reason)&&
+        /(?:feedback|gain|tracking|control law)/i.test(a.reason)&&
+        /displacement reference/i.test(normalize(quote))&&/speed limit/i.test(normalize(quote))&&
+        audit.readers.some(r=>r.checks.closure?.status==='missing')&&
+        !citedEquation.test(normalize(manuscript[ref]))&&
+        !Object.values(manuscript).map(normalize).some(t=>
+          /(?:displacement reference|closure (?:reference|controller)|slider (?:reference|displacement)).*(?:follow|track|using|gain|control law|according to|servo|feedback|supplement)|(?:follow|track|servo|control law|feedback).*displacement reference/i.test(t));
+      if(item.key==='closure'&&(borrowedLaw||/(?:law|mapping|rule)[^.]*?(?:not given|not (?:specified|described)|unspecified|missing|unreported)/i.test(a.reason))&&
           !/(?:displacement|slider|closure) (?:to (?:force|load)|tracking (?:law|controller)|control law|servo gain)|(?:load|force) (?:as a function of|derived from) (?:slider|displacement)/i.test(text))
         check.residual='mapping from command to load';
       // A distance or a grasp criterion is not a release trigger. Do not
       // demand an entire phase chart when only one transition is unresolved.
-      if(item.key==='phases'&&audit.readers.some(r=>r.checks.phases?.status==='missing'&&/release/i.test(r.checks.phases.reason))&&
+      const inferredRelease=/release.{0,40}timing (?:follows|is inferred|can be inferred)/i.test(a.reason)&&
+        /(?:limit|speed|rate)/i.test(a.reason)&&/closure speed limit/i.test(text);
+      if(item.key==='phases'&&(inferredRelease||audit.readers.some(r=>r.checks.phases?.status==='missing'&&/release/i.test(r.checks.phases.reason)))&&
           /post[- ]release/i.test(manuscript[ref])&&!/(?<!post[- ])\breleas(?:e|ed|ing)\b[^.,;]*\b(?:when|if|once|after|began|trigger|starts?|at|upon|until|initiated)\b|(?:trigger|initiat|start|timing of |when to )\w* (?:the )?release\b/i.test(text))
         check.residual='release transition';
     }

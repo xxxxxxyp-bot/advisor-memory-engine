@@ -2,7 +2,7 @@
 
 > **Machine-Readable Architecture & Operations Dossier**: Read **[`OnlyForAI.md`](OnlyForAI.md)** first for full agent provenance, invariants, and all tool/HTTP specs.
 
-Version **1.5.0** ships Edition 8 of the manuscript review workflow. The seven optional domain packs are listed in the [pack catalog](packs/README.md).
+Version **1.6.0** ships Edition 13 of the manuscript review workflow. The seven optional domain packs are listed in the [pack catalog](packs/README.md).
 
 ---
 
@@ -19,6 +19,9 @@ The DSH bundle loads [cordis.patch.yml](cordis.patch.yml) and [dsh/host.mjs](dsh
 For a source-only check, run `npm test` and `npm run doctor` from a checkout. These checks do not require a Desktop installation. A normal npm installation runs a postinstall hook that may clean legacy demo entries and set up the Python environment. Set `ADVISOR_SKIP_POSTINSTALL=1` to skip this hook.
 
 ### Review permissions and model settings
+
+- Edition 13 enables sequential reading and `purposeReview` by default. Long manuscripts can trigger additional chapter, figure and evidence checks. Set `purposeReview: false` to disable the Edition 13 additions.
+- Leave all generated suggestions pending for the mentor. Editing an approved suggestion requires fresh approval. Exporting an annotated copy and proposing memories are separate actions, both gated on completed review.
 
 - Check authorization for every provider before running Auto Review on a manuscript. The primary and peer providers may receive the full text, layout, criteria and draft questions repeatedly. DSH attachments can hold rendered pages and crops. The workspace keeps the PDF and cached images locally.
 - Empty `model` and `provider` follow the current selection. The default `peerModel: 'auto'` pairs `deepseek-v4.1-flash-1017` with `qwen3.8-flash` in either direction. For other models, specify a distinct peer ID if needed. Empty `peerProvider` follows the primary provider. Verify that DSH has the required models registered and that image routes declare image input.

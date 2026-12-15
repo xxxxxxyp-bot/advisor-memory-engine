@@ -1,6 +1,6 @@
 # Optional Domain Anchor Packages (`packs/`)
 
-Advisor-Memory-Engine v1.5.0 starts with an empty memory store. Its seven optional packs span six research tracks. The six `v2.1.0` packs include work from multiple conference review collections. Edition 8 also supports the `v2.1.0-global.1` robotics variant derived from full manuscripts and reviews. Choose the variant that fits the project. Full-manuscript review works independently of the pack choice.
+Advisor-Memory-Engine v1.6.0 starts with an empty memory store. Its seven optional packs span six research tracks. The six `v2.1.0` packs include work from multiple conference review collections. Edition 8 also supports the `v2.1.0-global.1` robotics variant derived from full manuscripts and reviews. Choose the variant that fits the project. Full-manuscript review works independently of the pack choice.
 
 ## Available packs
 

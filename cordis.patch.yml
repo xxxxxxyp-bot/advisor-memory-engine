@@ -18,5 +18,14 @@
         reviewMode: false
         # Desktop admits rendered pages through its attachment store. Set false for text-only review.
         visualReview: true
+        # Read the opening in order, then verify proposed edits against the manuscript.
+        writingReview: true
+        # Set false to compare against the Edition 9 reading prompts.
+        writingLayers: true
+        # Keep the opening judgment separate from the factual check. False selects Edition 10.
+        writingSeparation: true
+        writingGuard: true
+        # Include independent design, figure organization and chapter checks.
+        purposeReview: true
         debugLog: false
         taskTimeoutMs: 120000

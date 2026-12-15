@@ -218,9 +218,17 @@ def _pick_excerpt_quads(page, excerpt, px, py):
     text = re.sub(r"\s+", " ", page.get_text("text", flags=fitz.TEXTFLAGS_SEARCH))
     for query in dict.fromkeys(candidates):
         hits = page.search_for(query)
+        searchable = text
+        if not hits and query.endswith("-"):
+            # Some PDFs expose each printed line as its own block. Searching
+            # with dehyphenation loses a genuine trailing hyphen in the quote.
+            flags = fitz.TEXTFLAGS_SEARCH & ~fitz.TEXT_DEHYPHENATE
+            hits = page.search_for(query, flags=flags)
+            if hits:
+                searchable = re.sub(r"\s+", " ", page.get_text("text", flags=flags))
         if not hits:
             continue
-        count = text.casefold().count(query.casefold())
+        count = searchable.casefold().count(query.casefold())
         if count == 1 or len(hits) == 1:
             return hits
         # If the same phrase occurs in multiple columns, select the one
@@ -267,16 +275,27 @@ def _build_demo_pdf(payload):
 
 def export_annotated_pdf(src_pdf, spec_json, out_pdf):
     payload = json.loads(open(spec_json, encoding="utf-8").read())
+    annotations = payload.get("annotations")
+    if not isinstance(annotations, list) or not annotations:
+        raise ValueError("No approved comments to export.")
+    for item in annotations:
+        if (not isinstance(item, dict) or
+                (item.get("source"), item.get("status")) not in (("ai", "accepted"), ("manual", "saved")) or
+                not isinstance(item.get("text"), str) or not item["text"].strip()):
+            raise ValueError("Only mentor-approved comments may be written to PDF.")
+    if src_pdf != "--blank" and (Path(src_pdf).resolve() == Path(out_pdf).resolve() or
+                                (Path(out_pdf).exists() and os.path.samefile(src_pdf, out_pdf))):
+        raise ValueError("Refusing to overwrite the original manuscript.")
     doc = _build_demo_pdf(payload) if src_pdf == "--blank" else _open_pdf_checked(src_pdf)
     author = str(payload.get("author") or "Advisor")
     placed_on_page = {}
     highlighted = set()
 
-    for item in payload.get("annotations") or []:
+    for item in annotations:
         pno = int(item.get("page") or 0) - 1
         text = str(item.get("text") or "").strip()
         if pno < 0 or pno >= len(doc) or not text:
-            continue
+            raise ValueError("Invalid page or empty approved comment.")
         page = doc[pno]
         rect = page.rect
         nx = min(max(float(item.get("x", 0.9)), 0.04), 0.96)

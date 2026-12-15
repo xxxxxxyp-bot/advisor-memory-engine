@@ -2,8 +2,32 @@ import {edition} from './ferris.js';
 const robot='<svg viewBox="0 0 32 32"><path d="M16 10V5m-2 0h4" fill="none" stroke="currentColor" stroke-width="2"/><rect x="4" y="10" width="24" height="18" rx="6" fill="currentColor"/><path d="M10 16v4m12-4v4m-9 3h6" stroke="white" stroke-width="2"/></svg>';
 const face='<svg viewBox="0 0 32 32"><circle cx="16" cy="17" r="13" fill="#f4ce8c"/><path d="M4 14Q4 -3 21 4Q28 4 29 14L21 9 10 12Z" fill="#443532"/><g fill="none" stroke="#433"><circle cx="10" cy="16" r="4"/><circle cx="21" cy="16" r="4"/><path d="M14 16h3m-5 7q4 3 8-1"/></g></svg>';
 function el(tag,text,cls){const n=document.createElement(tag);n.textContent=text||'';if(cls)n.className=cls;return n;}
-const categories={science:'Science',quantitative:'Quantitative',reproducibility:'Reproducibility',submission:'Submission',writing:'Writing'};
+const categories={science:'Science',quantitative:'Quantitative',reproducibility:'Reproducibility',submission:'Submission',writing:'Writing',visual:'Visual evidence',organization:'Organization'};
 const severities={MUST_BLOCK:'Blocker',SHOULD_RAISE:'Should raise',TIER2_RADAR:'Tier 2 radar'};
+const writingNames={W01:'Motivation',W02:'Research question',W03:'Prior work',W04:'Research gap',
+  W05:'Design rationale',W06:'Contributions',W07:'Transitions and terms',W08:'Claim scope'};
+
+export function writingChoice(note,locked,onEdit){
+  if(note.writingRuleId && (locked||note.source==='ai'))
+    return el('small',note.writingRuleId+' · '+writingNames[note.writingRuleId],'writing-choice');
+  if(note.source!=='manual'||locked)return null;
+  if(!note.excerpt?.trim())return el('small','Select a passage before adding a note to teach a writing preference.','writing-choice');
+  const field=el('select','','writing-choice');
+  field.setAttribute('aria-label','Personal writing memory');
+  for(const [id,name] of Object.entries({'':'General note',...writingNames})){
+    const option=el('option',id?id+' · '+name:name);
+    option.value=id;
+    field.append(option);
+  }
+  field.value=note.writingRuleId||'';
+  field.onclick=e=>e.stopPropagation();
+  field.onchange=()=>{
+    if(field.value)note.writingRuleId=field.value;
+    else delete note.writingRuleId;
+    onEdit();
+  };
+  return field;
+}
 
 export function sharedExcerpts(annotations){
   const groups=new Map();
@@ -257,6 +281,160 @@ export function visualPanel({reviewCoverage,visualEvidence,visualConflict},openP
   return panel;
 }
 
+// Keep the first reading separate from the decisions made with the full paper.
+export function writingPanel(coverage,showSources,connect){
+  const audit=coverage?.writingReview;
+  const record=value=>value&&typeof value==='object'&&!Array.isArray(value);
+  if(!record(audit))return null;
+  const rows=list=>Array.isArray(list)?list.filter(record):[];
+  const string=value=>typeof value==='string'?value:'';
+  const countable=n=>Number.isSafeInteger(n)&&n>=0;
+  const label=(labels,value,fallback)=>typeof value==='string'&&Object.hasOwn(labels,value)?labels[value]:fallback;
+  const stages=rows(audit.stages),decisions=rows(audit.decisions),separated=audit.separated===true;
+  const states={complete:'Complete',partial:'Partial',skipped:'Skipped',failed:'Failed'};
+  const sections={opening:'Opening',related:'Related work',contribution:'Contributions',introduction:'Introduction'};
+  const outcomes={keep:'Retained',resolved:'Resolved',duplicate:'Duplicate',unverified:'Unverified'};
+  const panel=el('details','','peer-audit writing-review');
+  const status=label(states,audit.status,'Unknown');
+  const summary=el('summary','Writing review · '+status);
+  const pending=decisions.filter(d=>d.status==='unverified').length;
+  if(pending)summary.append(el('span',' · '+pending+' unverified','vision-error'));
+  panel.append(summary);
+  if(string(audit.reason))panel.append(el('p',audit.reason,audit.status==='complete'?'':'vision-warning'));
+  if(countable(audit.rules))panel.append(el('p','Criteria · '+audit.rules+' general · '+(countable(audit.personalRules)?audit.personalRules:0)+' personal'));
+  if(separated){
+    panel.append(el('p','The opening reader decides where clarification is needed. The full paper supplies evidence for the proposed edit.'));
+    const w=audit.workflow,stats=[];
+    if(countable(w?.fullTextPasses))stats.push('Full-text passes '+w.fullTextPasses);
+    if(countable(w?.checked)&&countable(w?.requested)&&w.checked<=w.requested)
+      stats.push('Facts checked '+w.checked+' / '+w.requested);
+    if(typeof w?.peer==='boolean')stats.push(w.peer?'Second reader':'Single reader');
+    if(stats.length)panel.append(el('p',stats.join(' · ')));
+  }
+  const ids=list=>Array.isArray(list)?[...new Set(list.filter(id=>typeof id==='string'&&id.trim()))]:[];
+  const manuscriptRef=ref=>typeof ref==='string'&&/^p[1-9]\d*#\d+$/.test(ref);
+  const layers=audit.layers;
+  if(layers){
+    const counts=[];
+    for(const [field,label] of [['l0','L0 writing rules'],['l1','L1 domain criteria'],['l2','L2 synthetic groups'],['release','L2 pass examples'],['transfer','L2 transfer contrasts']]){
+      if(Array.isArray(layers[field]))counts.push(label+' '+ids(layers[field]).length);
+    }
+    for(const [field,label] of [['variants','Synthetic passages'],['episodes','Domain cases']]){
+      if(Number.isInteger(layers[field])&&layers[field]>=0)counts.push(label+' '+layers[field]);
+    }
+    if(counts.length)panel.append(el('h4','Teaching material sent for review'),el('p',counts.join(' · ')));
+  }
+  function showIds(item,label,list){
+    const values=ids(list);
+    if(values.length)item.append(el('p',label+' · '+values.join(', ')));
+  }
+  function row(title){
+    const item=el('details','','peer-question');
+    item.append(el('summary',title));
+    item.ontoggle=connect;
+    panel.append(item);
+    return item;
+  }
+  if(stages.length)panel.append(el('h4','First reading'));
+  for(const s of stages){
+    const name=label(sections,s.id,'Section');
+    const count=Number.isInteger(s.questions)?' · '+s.questions+(s.questions===1?' question':' questions'):'';
+    const item=row(name+(s.error?' · Incomplete':count));
+    if(string(s.understanding))item.append(el('p',s.understanding));
+    showIds(item,'L0 writing rules',s.ruleIds);
+    if(string(s.error))item.append(el('p',s.error,'vision-warning'));
+    if(manuscriptRef(s.endRef))showSources?.(item,[s.endRef],'Read through');
+  }
+  if(audit.outline){
+    const s=audit.outline;
+    const item=row(['Independent outline',string(s.model)].filter(Boolean).join(' · '));
+    if(string(s.understanding))item.append(el('p',s.understanding));
+    if(string(s.error))item.append(el('p',s.error,'vision-warning'));
+    if(manuscriptRef(s.endRef))showSources?.(item,[s.endRef],'Read through');
+  }
+  if(decisions.length)panel.append(el('h4',separated?'Reading and evidence decisions':'Full manuscript check'));
+  if(record(audit.counterReview)&&countable(audit.counterReview.requested)){
+    const {model,verified,requested}=audit.counterReview;
+    const count=Array.isArray(verified)?verified.length:0;
+    panel.append(el('p',(string(model)||'Peer')+' · Counter-readings with verified excerpts · '+count+' / '+requested,
+      count===requested?'':'vision-warning'));
+  }
+  const reading={bridge:'Clarify here',allow:'Pass as written',duplicate:'Duplicate'};
+  const facts={supported:'Supported',uncertain:'Uncertain',contradicted:'Contradicted',unverified:'Unverified'};
+  for(const d of decisions){
+    const outcome=label(outcomes,d.status,'Unverified');
+    const item=row([outcome,string(d.detailId)||string(d.ruleId),string(d.issue)||string(d.anchor)].filter(Boolean).join(' · '));
+    if(string(d.quote))item.append(el('blockquote',d.quote));
+    if(manuscriptRef(d.originalAnchor)&&manuscriptRef(d.anchor))item.append(el('p','Unique passage located at '+d.anchor+' (original address '+d.originalAnchor+')'));
+    if(string(d.expectation))item.append(el('p','Reader expectation · '+d.expectation));
+    const linked=new Set();
+    function sources(title,values){
+      const refs=ids(values).filter(manuscriptRef);
+      if(refs.length)showSources?.(item,refs,title);
+      for(const ref of refs)linked.add(ref);
+    }
+    if(separated&&record(d.reader)){
+      const r=d.reader;
+      item.append(el('p',['Opening alone',label(reading,r.verdict,'Unverified'),string(r.kind).replaceAll('_',' ')].filter(Boolean).join(' · '),'peer-outcome'));
+      if(string(r.reason))item.append(el('p',r.reason));
+      if(r.explicitPass&&string(r.originalReason))item.append(el('p','Before local evidence check · '+r.originalReason));
+      if(manuscriptRef(r.location?.anchor))item.append(el('p','Merged edit at '+r.location.anchor));
+      if(record(r.benefit)){
+        if(string(r.benefit.known))item.append(el('p','Already stated'),el('blockquote',r.benefit.known));
+        if(string(r.benefit.gain))item.append(el('p','Missing inference · '+r.benefit.gain));
+        sources('Existing explanation',[r.benefit.knownRef]);
+      }
+      if(string(r.explicitCheck))item.append(el('p','Local evidence check · '+r.explicitCheck));
+      sources('Opening passages',[d.anchor,...ids(r.refs)]);
+    }
+    if(separated&&record(d.consistency)){
+      const links=rows(d.consistency.links);
+      if(links.length){
+        item.append(el('p','Related scientific questions · '+links.length));
+        sources('Shared evidence',links.flatMap(link=>ids(link.refs)));
+      }
+      for(const [i,check] of rows(d.consistency.checks).entries()){
+        for(const risk of rows(check.risks)){
+          if(string(risk.reason))item.append(el('p','Draft '+(i+1)+' held · '+risk.reason,'vision-warning'));
+        }
+      }
+      if(string(d.addition))item.append(el('p','What the edit adds · '+d.addition));
+
+    }
+    if(separated&&record(d.proof)){
+      const v=d.proof;
+      item.append(el('p','Independent wording check · '+(string(v.verdict)||'unverified'),v.verdict==='supported'?'peer-outcome':'vision-warning'));
+      if(string(v.draft))item.append(el('blockquote',v.draft));
+      if(string(v.reason))item.append(el('p',v.reason));
+      sources('Checked wording against',v.refs);
+    }
+    if(separated&&record(d.fact)){
+      const f=d.fact;
+      item.append(el('p','Full-text evidence · '+label(facts,f.status,'Unverified'),f.status==='supported'?'peer-outcome':'vision-warning'));
+      if(string(f.reason))item.append(el('p',f.reason));
+      sources('Evidence passages',f.refs);
+    }
+    if(string(d.counterReading))item.append(el('p','Reason to allow the passage · '+d.counterReading));
+    if(string(d.reason)&&(!separated||d.reason!==d.reader?.reason&&d.reason!==d.fact?.reason))item.append(el('p',d.reason));
+    if(string(d.warning))item.append(el('p',d.warning,'vision-warning'));
+    if(Array.isArray(d.conflict))for(const v of d.conflict){
+      if(!v||typeof v.reason!=='string')continue;
+      item.append(el('p',label(outcomes,v.status,'Unverified')+' · '+v.reason,'vision-warning'));
+      const evidence=Array.isArray(v.evidence)?v.evidence:[];
+      for(const e of evidence)if(manuscriptRef(e?.ref)&&typeof e.quote==='string')
+        item.append(el('blockquote',e.ref+' · '+e.quote));
+    }
+    if(d.status==='keep'&&string(d.comment))item.append(el('p',d.comment,'peer-outcome'));
+    showIds(item,'L0 writing rules',d.memory?.rules);
+    showIds(item,'L1 domain criteria',d.memory?.domain);
+    showIds(item,'L2 synthetic examples',d.memory?.examples);
+    if(separated)showIds(item,'L2 pass examples',[d.reader?.releaseId,...ids(d.memory?.release)]);
+    sources('Check source passages',[d.anchor,...ids(d.refs)].filter(ref=>!linked.has(ref)));
+  }
+  panel.ontoggle=connect;
+  return panel;
+}
+
 // Render source text and model replies as text nodes even in live mode.
 export function protocolPanel(coverage,showSources,connect){
   const audit=coverage?.protocolReview;
@@ -351,7 +529,10 @@ export function peerPanel(coverage,showSources,connect){
   return panel;
 }
 
-function addClassification(card,{category,severity}){
+const purposes={mechanism:'Physical assumptions',alternative:'Design choice',structure:'Chapter sequence',
+  'figure-duplication':'Artwork reuse','figure-readability':'Legibility','figure-layout':'Panel grouping',
+  interface:'Information flow',logic:'Rationale',comparison:'Comparison',scope:'Scope'};
+function addClassification(card,{category,severity,purpose}){
   const tags=el('div','','classification');
   if(Object.hasOwn(severities,severity)){
     const badge=el('span',severities[severity],'severity '+severity);
@@ -359,18 +540,117 @@ function addClassification(card,{category,severity}){
     tags.append(badge);
   }
   if(Object.hasOwn(categories,category))tags.append(el('span',categories[category]));
+  if(Object.hasOwn(purposes,purpose))tags.append(el('span',purposes[purpose]));
   if(tags.childElementCount)card.append(tags);
 }
 
+// Only persisted advisor decisions can appear on the manuscript. A
+// rejected suggestion stays in the list so the advisor can revisit it.
+function approved(a){
+  return (a.source==='ai'&&a.status==='accepted'||a.source==='manual'&&a.status==='saved')&&
+    typeof a.text==='string'&&!!a.text.trim();
+}
+function reviewed(a){
+  return approved(a)||a.source==='ai'&&a.status==='rejected';
+}
+
+// Keep the local editor responsive while serializing whole-list writes.
+// A failed save or an out-of-date revision must never enable export.
+export function reviewSession(p,api,onChange=()=>{}){
+  let revision=p.updatedAt,writing=false,error='',busy=false,disposed=false;
+  const queue=[];
+  const snapshot=items=>new Map(items.map(a=>[a.id,{...a}]));
+  let confirmed=snapshot(p.annotations);
+  const isNewer=next=>next?.id===p.id&&Number.isFinite(next.updatedAt)&&
+    (!Number.isFinite(revision)||next.updatedAt>revision);
+  function state(){
+    const total=p.annotations.length,done=p.annotations.filter(reviewed).length;
+    const waiting=p.status==='waiting_for_check',finalized=p.status==='finalized';
+    const ready=!disposed&&!busy&&!writing&&!error;
+    const complete=ready&&total===done&&confirmed.size===total&&p.annotations.every(matchesSaved);
+    const kept=p.annotations.filter(approved).length;
+    return {busy,writing,error,done,total,kept,pending:total-done,
+      canExport:complete&&(waiting||finalized)&&kept>0,
+      canFinish:complete&&waiting,
+      canReview:ready&&(waiting||p.status==='todo')};
+  }
+  function matchesSaved(a){
+    const saved=confirmed.get(a.id);
+    return !!saved&&saved.source===a.source&&saved.status===a.status&&saved.text===a.text&&
+      saved.page===a.page&&saved.x===a.x&&saved.y===a.y&&saved.excerpt===a.excerpt&&saved.writingRuleId===a.writingRuleId;
+  }
+  const visible=a=>approved(a)&&matchesSaved(a);
+  const changed=()=>{if(!disposed)onChange();};
+  async function save(){
+    if(disposed||busy||p.status!=='waiting_for_check')return;
+    // Coalesce keystrokes only. A pending edit must reach the server before
+    // a later approval, even when another save is still in flight.
+    const tail=queue.at(-1);
+    if(tail?.length===p.annotations.length&&tail.every((a,i)=>
+      a.id===p.annotations[i].id&&a.status===p.annotations[i].status))queue.pop();
+    queue.push(structuredClone(p.annotations));
+    if(writing)return;
+    writing=true;
+    error='';
+    changed();
+    try{
+      while(queue.length){
+        const annotations=queue.shift();
+        const next=await api('paper/annotations',{id:p.id,baseUpdatedAt:revision,annotations});
+        if(!isNewer(next)||!Array.isArray(next.annotations))
+          throw Error('Invalid save response. Reload the paper.');
+        revision=p.updatedAt=next.updatedAt;
+        confirmed=snapshot(next.annotations);
+        if(!queue.length&&(confirmed.size!==p.annotations.length||!p.annotations.every(matchesSaved)))
+          throw Error('The saved review differs from your edits. Reload the paper.');
+      }
+    }catch(e){
+      queue.length=0;
+      error=e?.message||'Reload the paper and retry.';
+    }finally{writing=false;changed();}
+  }
+  async function run(action,force=false){
+    const {canExport,canReview,canFinish}=state();
+    if(!(action==='export'&&canExport||action==='auto-review'&&canReview||action==='finalize'&&canFinish))return;
+    busy=true;
+    changed();
+    try{
+      const next=await api('paper/'+action,{id:p.id,baseUpdatedAt:revision,...(action==='auto-review'?{force}:{})});
+      if(disposed)return;
+      if(action==='auto-review'){
+        if(!isNewer(next)||!Array.isArray(next.annotations))
+          throw Error('Invalid review response. Reload the paper.');
+        p=next;
+        revision=p.updatedAt;
+        confirmed=snapshot(p.annotations);
+      }
+      if(action==='finalize'){
+        if(!isNewer(next)||next.status!=='finalized')throw Error('Finalization could not be verified. Reload the paper.');
+        p.status=next.status;
+        p.updatedAt=revision=next.updatedAt;
+      }
+      return next;
+    }finally{busy=false;changed();}
+  }
+  return {state,visible,matchesSaved,save,run,dispose(){disposed=true;}};
+}
+
 export function workspace(p,api){
-  review.innerHTML='<div class="reviewhead"><a href="#">← Overview</a><div><h2></h2><small></small></div><output></output><button id="rerun" hidden>Re-run Auto Review</button><button id="exportPdf" hidden>Export Reviewed PDF</button><button class="dark" id="finish">Finalize Review &amp; Update Memory</button></div><div id="textWarn" class="warnbar" hidden></div><div id="exportBar" class="exportbar" hidden></div><div class="panes"><div class="left"><div class="tools"><button>−</button><output></output><button>+</button><button>Fit Width</button><button>Drag Pan</button></div><div class="sheets"></div></div><div class="notes"></div><svg class="leader"><path fill="none" stroke-width="2"/></svg></div>';
+  review.innerHTML='<div class="reviewhead"><a href="#">← Overview</a><div><h2></h2><small></small></div><output></output><button id="rerun" hidden>Re-run Auto Review</button><button id="exportPdf" hidden>Export Reviewed PDF</button><button class="dark" id="finish">Finalize &amp; Propose Memory</button></div><div id="textWarn" class="warnbar" hidden></div><div id="saveError" role="alert" class="warnbar" hidden></div><div id="exportBar" class="exportbar" hidden></div><div class="panes"><div class="left"><div class="tools"><button>−</button><output></output><button>+</button><button>Fit Width</button><button>Drag Pan</button></div><div class="sheets"></div></div><div class="notes"></div><svg class="leader"><path fill="none" stroke-width="2"/></svg></div>';
   const $=s=>review.querySelector(s), sheets=$('.sheets'),notes=$('.notes'),panes=$('.panes'),line=$('.leader path'),finish=$('#finish'),rerun=$('#rerun'),exportBtn=$('#exportPdf'),exportBar=$('#exportBar'),textWarn=$('#textWarn');
   function renderCoverage(){
     const details=[p.textWarning];
     if(p.reviewCoverage){
       const {textPages,totalPages,unreadPages=[]}=p.reviewCoverage;
       if(totalPages)details.push('Manuscript text reviewed: '+textPages+'/'+totalPages+' pages.');
+      if(p.reviewCoverage.scienceWarning)details.push(p.reviewCoverage.scienceWarning);
       details.push(visualReviewSummary(p.reviewCoverage));
+      const {chapters,inquiry,figureReview}=p.reviewCoverage;
+      if(chapters?.length)details.push(chapters.length+' chapters reviewed separately.');
+      if(p.reviewCoverage.disputes?.length)details.push('Disputed or unverified suggestions for the advisor: '+p.reviewCoverage.disputes.length+'.');
+      if(p.reviewCoverage.secondReview?.figures?.status==='partial')details.push('Some independent figure checks were incomplete.');
+      if(inquiry?.status==='partial')details.push('Some design or structural checks were incomplete.');
+      if(figureReview)details.push('Figure organization: '+figureReview.status+' · '+(figureReview.pairs?.length||0)+' image pairs checked.');
       const pending=unverifiedDecisions(p.reviewCoverage);
       if(pending.length) details.push('Findings awaiting verification: '+pending.length+'.');
       if(p.reviewCoverage.incompleteRequests) details.push('Review incomplete. Check the unanswered requests under Unverified candidates or re-run Auto Review.');
@@ -382,52 +662,106 @@ export function workspace(p,api){
   const inner=el('div','','sheets-inner');sheets.append(inner);
   $('.reviewhead h2').textContent=p.title;$('.reviewhead small').append(edition(p),' · '+p.firstAuthor);
   const pages=[],markers=new Map(),cards=new Map(),sourceBlocks=new Map();
-  let selected,editing,layoutZoom=1,liveZoom=1,tx=0,ty=0,raf=0,commitTimer=0,gestureBase=1,touchState=null,lastFocal=null,pan=false,space=false,drag,menu,chain=Promise.resolve();
-  const lock=p.status==='finalized';
-  function save(){const annotations=structuredClone(p.annotations);chain=chain.catch(()=>{}).then(()=>api('paper/annotations',{id:p.id,annotations}));return chain;}
-  function progress(){const done=p.annotations.filter(a=>a.status!=='pending').length;
-    const kept=p.annotations.filter(a=>a.status==='accepted'||a.status==='saved').length;
-    $('.reviewhead output').textContent=lock?'Finalized':done+' / '+p.annotations.length+' Reviewed';
+  let selected,editing,layoutZoom=1,liveZoom=1,tx=0,ty=0,raf=0,commitTimer=0,gestureBase=1,touchState=null,lastFocal=null,pan=false,space=false,drag,menu;
+  let lock=p.status==='finalized';
+  const saveError=$('#saveError');
+  const session=reviewSession(p,api,()=>{progress();syncMarkers();});
+  const next=el('button','Next pending');
+  next.onclick=()=>{
+    const pos=p.annotations.findIndex(a=>a.id===selected);
+    const target=[...p.annotations.slice(pos+1),...p.annotations.slice(0,pos+1)].find(a=>!reviewed(a));
+    if(!target)return;
+    cards.get(target.id)?.scrollIntoView({block:'center'});
+    select(target.id,'card');
+  };
+  function syncMarkers(){
+    const {error}=session.state();
+    p.annotations.forEach((a,i)=>{
+      const badge=cards.get(a.id)?.querySelector('.decision-state');
+      if(badge)badge.textContent=!session.matchesSaved(a)?(error?'Unsaved':'Saving…'):
+        a.status==='accepted'?'Approved':a.status==='saved'?'Saved':a.status==='rejected'?'Rejected':'Pending review';
+      if(!session.visible(a)){
+        markers.get(a.id)?.remove();
+        markers.delete(a.id);
+        return;
+      }
+      if(markers.has(a.id))return;
+      const marker=el('button',String(i+1),'pin '+a.source);
+      marker.style.left=a.x*100+'%';marker.style.top=a.y*100+'%';
+      marker.onclick=()=>select(a.id,'marker');
+      marker.classList.toggle('selected',selected===a.id);
+      markers.set(a.id,marker);
+      pages[a.page-1].append(marker);
+    });
+    connect();
+  }
+  function progress(){
+    const {done,total,pending,writing,busy,error,canExport,canReview,canFinish,kept}=session.state();
+    $('.reviewhead output').textContent=error?'Save failed':writing?'Saving…':lock?'Finalized':done+' / '+total+' reviewed';
+    saveError.hidden=!error;
+    if(error){
+      const retry=el('button','Retry save');
+      retry.onclick=session.save;
+      saveError.replaceChildren(el('span','Unsaved changes. '+error+' '),retry);
+    }
+    if(busy||writing||error)exportBar.hidden=true;
+    notes.inert=busy||!lock&&p.status==='finalized';
+    next.textContent='Next pending ('+pending+')';
+    next.hidden=!pending;
     rerun.hidden=p.status!=='waiting_for_check';
+    rerun.disabled=!canReview;
     exportBtn.hidden=p.status==='todo';
-    exportBtn.disabled=p.status!=='finalized'&&kept===0;
-    exportBtn.title=exportBtn.disabled?'Accept or save at least 1 annotation to export':'Export reviewed PDF with unified Advisor annotations';
-    exportBtn.classList.toggle('dark',p.status==='finalized'||(kept>0&&done===p.annotations.length));
-    finish.hidden=p.status!=='waiting_for_check'||done!==p.annotations.length;}
+    exportBtn.disabled=!canExport;
+    exportBtn.title=canExport?'Export approved comments only':pending?'Review every suggestion before exporting':
+      !kept?'Approve a suggestion or save an advisor note before exporting':'Wait for all changes to be saved';
+    exportBtn.classList.toggle('dark',canExport);
+    finish.hidden=p.status!=='waiting_for_check'||!!pending;
+    finish.disabled=!canFinish;
+  }
   exportBtn.onclick=async()=>{
-    exportBtn.disabled=true;
-    try{
-      await chain;
-      const out=await api('paper/export',{id:p.id});
-      const openBtn=el('button','Open PDF','dark');
-      const finderBtn=el('button','Reveal in Finder');
-      const dlLink=el('a','Download Copy');
-      dlLink.href='/advisor-memory/paper/export?id='+encodeURIComponent(p.id);
-      dlLink.download=out.filename||'Reviewed.pdf';
-      const closeBar=el('button','×');
-      openBtn.onclick=()=>api('paper/reveal',{savedPath:out.savedPath,action:'open'});
-      finderBtn.onclick=()=>api('paper/reveal',{savedPath:out.savedPath,action:'reveal'});
-      closeBar.onclick=()=>{exportBar.hidden=true;};
-      exportBar.replaceChildren(el('span',`Exported ${out.annotationCount} advisor comment(s) → ${out.savedPath}`),openBtn,finderBtn,dlLink,closeBar);
-      exportBar.hidden=false;
-    }finally{exportBtn.disabled=false;}
+    close();
+    const out=await session.run('export');
+    if(!out)return;
+    const openBtn=el('button','Open PDF','dark');
+    const finderBtn=el('button','Reveal in Finder');
+    const dlLink=el('a','Download Copy');
+    dlLink.href='/advisor-memory/paper/export?id='+encodeURIComponent(p.id)+'&baseUpdatedAt='+encodeURIComponent(p.updatedAt);
+    dlLink.download=out.filename||'Reviewed.pdf';
+    const closeBar=el('button','×');
+    openBtn.onclick=()=>api('paper/reveal',{savedPath:out.savedPath,action:'open'});
+    finderBtn.onclick=()=>api('paper/reveal',{savedPath:out.savedPath,action:'reveal'});
+    closeBar.onclick=()=>{exportBar.hidden=true;};
+    exportBar.replaceChildren(el('span',`Exported ${out.annotationCount} advisor comment(s) → ${out.savedPath}`),openBtn,finderBtn,dlLink,closeBar);
+    exportBar.hidden=false;
   };
   async function runReview(button,force){
+    if(!session.state().canReview)return;
+    if(force&&p.annotations.some(a=>a.source==='ai')&&
+      !window.confirm('Re-running keeps approved comments and manual notes. It replaces pending and rejected suggestions, including unsaved edits. Review new suggestions individually. Continue?'))return;
+    close();
     button.disabled=true;
     textWarn.textContent='Reviewing the manuscript…';
     textWarn.hidden=false;
-    try {
-      await chain;
-      p=await api('paper/auto-review',{id:p.id,force});
-      selected=null;
+    try{
+      const reviewedPaper=await session.run('auto-review',force);
+      if(!reviewedPaper)return;
+      p=reviewedPaper;
+      selected=editing=null;
       renderNotes();
-    } catch(error) {
-      textWarn.textContent='Auto review failed: '+error.message;
+    }catch(error){
+      textWarn.textContent='Auto review failed. '+error.message;
       textWarn.hidden=false;
-    } finally {button.disabled=false;}
+    }finally{button.disabled=!session.state().canReview;}
   }
   rerun.onclick=()=>runReview(rerun,true);
-  finish.onclick=async()=>{finish.disabled=true;try{await chain;await api('paper/finalize',{id:p.id});await window.boot();}finally{finish.disabled=false;}};
+  finish.onclick=async()=>{
+    close();
+    if(await session.run('finalize')){
+      lock=true;
+      renderNotes();
+      await window.boot();
+    }
+  };
   function connect(){
     const m=markers.get(selected),c=cards.get(selected);line.setAttribute('d','');if(!m||!c)return;
     const a=m.getBoundingClientRect(),b=c.getBoundingClientRect(),r=panes.getBoundingClientRect();
@@ -438,19 +772,23 @@ export function workspace(p,api){
   }
   function select(id,from){selected=id;
     for(const map of [markers,cards])for(const [k,n] of map)n.classList.toggle('selected',k===id);
-    (from==='marker'?cards:markers).get(id)?.scrollIntoView({block:'center',behavior:'smooth'});connect();}
+    const item=p.annotations.find(a=>a.id===id);
+    const anchor=item?.evidenceRefs?.map(ref=>sourceBlocks.get(ref)).find(block=>block&&pages[item.page-1]?.contains(block));
+    const target=from==='marker'?cards.get(id):markers.get(id)||anchor||pages[item?.page-1];
+    target?.scrollIntoView({block:'center',behavior:'smooth'});connect();}
   function openPage(page,clip){
-    inner.querySelector('.plot-focus')?.remove();
     const sheet=pages[page-1],box=plotBox(clip,p.pages[page-1]);
     if(!sheet||!box)return sheet?.scrollIntoView({block:'start',inline:'nearest'});
     const rect=sheet.getBoundingClientRect();
     const fit=liveZoom*Math.min((sheets.clientWidth-48)/(box.w*rect.width),(sheets.clientHeight-48)/(box.h*rect.height));
     zoomAt(fit,undefined,undefined,true);
-    const focus=el('span','','plot-focus');
+    // A temporary, invisible scroll target, never a mark on the page.
+    const focus=el('span');
     focus.setAttribute('aria-hidden','true');
-    Object.assign(focus.style,{left:box.x*100+'%',top:box.y*100+'%',width:box.w*100+'%',height:box.h*100+'%'});
+    Object.assign(focus.style,{position:'absolute',visibility:'hidden',left:box.x*100+'%',top:box.y*100+'%',width:box.w*100+'%',height:box.h*100+'%'});
     sheet.append(focus);
     focus.scrollIntoView({block:'center',inline:'center'});
+    focus.remove();
     connect();
   }
   function showSources(container,refs,label){
@@ -465,7 +803,6 @@ export function workspace(p,api){
       button.onclick=e=>{
         e.stopPropagation();
         block.scrollIntoView({block:'center',inline:'nearest'});
-        block.animate([{backgroundColor:'#fbbf2466'},{backgroundColor:'transparent'}],1800);
       };
       links.append(button);
     }
@@ -494,6 +831,14 @@ export function workspace(p,api){
     renderCoverage();
     notes.replaceChildren();cards.clear();for(const m of markers.values())m.remove();markers.clear();
     if(p.status==='todo'){const start=el('button','Start Auto Review','dark');notes.append(start);start.onclick=()=>runReview(start,false);progress();return;}
+    if(!lock){
+      const queue=el('section','','mentor-queue');
+      queue.append(el('strong','Advisor review'),next,
+        el('p','Review every suggestion. Only approved comments and saved notes appear on the page. Editing reopens a decision.'));
+      notes.append(queue);
+    }
+    const writing=writingPanel(p.reviewCoverage,showSources,connect);
+    if(writing)notes.append(writing);
     const overview=visualPanel(p,openPage,connect);
     if(overview)notes.append(overview);
     const peer=peerPanel(p.reviewCoverage,showSources,connect);
@@ -507,16 +852,18 @@ export function workspace(p,api){
       :'No annotations. Right-click a page to add a note.'));
     const overlaps=sharedExcerpts(p.annotations);
     p.annotations.forEach((a,i)=>{
-      const manual=a.source==='manual',marker=el('button',String(i+1),'pin '+a.source),card=el('article','','note '+a.source+' '+a.status);
-      marker.style.left=a.x*100+'%';marker.style.top=a.y*100+'%';pages[a.page-1].append(marker);
-      markers.set(a.id,marker);cards.set(a.id,card);notes.append(card);
-      marker.onclick=()=>select(a.id,'marker');card.onclick=()=>{select(a.id,'card');if(manual&&!lock){
+      const manual=a.source==='manual',card=el('article','','note '+a.source+' '+a.status);
+      cards.set(a.id,card);notes.append(card);
+      card.onclick=()=>{select(a.id,'card');if(manual&&!lock){
         for(const [id,n] of cards){if(n.classList.contains('manual')){n.querySelector('textarea').readOnly=id!==a.id;n.querySelector('.decisions').hidden=id!==a.id;}}
         editing=a.id;input.focus({preventScroll:true});
       }};
-      const head=el('div','','notehead');head.innerHTML=manual?face:robot;head.append(el('strong',manual?'Advisor note':'AI annotation'),el('small','P.'+a.page+' · '+(i+1)));
+      const head=el('div','','notehead');head.innerHTML=manual?face:robot;head.append(el('strong',manual?'Advisor note':'AI suggestion'),el('small','P.'+a.page+' · '+(i+1)));
       card.append(head);
+      if(a.reviewTrack==='unverified')card.append(el('strong','Incomplete evidence · Advisor verification needed','vision-warning'));
+      if(a.reviewTrack==='disputed')card.append(el('strong','Reviewers disagree · Advisor decision needed','vision-warning'));
       if(!manual)addClassification(card,a);
+      if(a.excerpt)card.append(el('blockquote',a.excerpt,'note-source'));
       if(a.peerWarning)card.append(el('p',a.peerWarning,'vision-warning'));
       if(overlaps.has(a.id))card.append(el('small','Another note cites this passage. Check for overlapping requests.','vision-warning'));
       const input=el('textarea');input.value=a.text;input.placeholder='Write your annotation…';input.readOnly=lock||(manual&&editing!==a.id);input.setAttribute('aria-label','Annotation text');
@@ -531,16 +878,32 @@ export function workspace(p,api){
       const linked=visualPanel(a,openPage,connect);
       if(linked)card.append(linked);
       showSources(card,a.evidenceRefs,linked?'Text sources':'Evidence');
-      input.oninput=()=>{card.lastElementChild.textContent='pending';a.text=input.value;size();a.status='pending';card.className='note '+a.source+' pending selected';progress();if(!manual)save();};
-      const actions=el('div','','decisions');actions.hidden=manual&&editing!==a.id;card.append(actions,el('small',a.status));
-      if(!lock)for(const [label,title,status] of manual?[['✓','Save','saved'],['✕','Remove','remove']]:[['✓','Accept','accepted'],['✕','Reject','rejected'],['↻','Reset','pending']]){
-        const b=el('button',label);b.title=title;b.setAttribute('aria-label',title);actions.append(b);
-        b.onclick=e=>{e.stopPropagation();if(!a.text.trim()&&['saved','accepted'].includes(status)){input.focus();return;}
+      input.oninput=()=>{
+        if(lock||session.state().busy)return;
+        card.lastElementChild.textContent='Pending review';
+        a.text=input.value;size();a.status='pending';
+        card.className='note '+a.source+' pending selected';
+        for(const button of actions.children)button.disabled=false;
+        markers.get(a.id)?.remove();markers.delete(a.id);connect();
+        session.save();
+        progress();
+      };
+      const choice=writingChoice(a,lock,()=>{card.click();input.oninput();});
+      if(choice)card.append(choice);
+      const actions=el('div','','decisions');actions.hidden=lock||manual&&editing!==a.id;
+      card.append(actions,el('small','','decision-state'));
+      if(!lock)for(const [label,status] of manual?[['Save','saved'],['Remove','remove']]:[['Approve','accepted'],['Reject','rejected'],['Reset','pending']]){
+        const b=el('button',label);
+        b.setAttribute('aria-label',label+' '+(manual?'note ':'suggestion ')+(i+1));
+        b.title=status==='pending'?'Restore the original wording and return to pending review':label;
+        b.disabled=status!=='pending'&&status===a.status;
+        actions.append(b);
+        b.onclick=e=>{e.stopPropagation();if(session.state().busy)return;if(!a.text.trim()&&['saved','accepted'].includes(status)){input.focus();return;}
           if(status==='remove')p.annotations=p.annotations.filter(v=>v!==a);else {a.status=status;if(status==='pending')a.text=a.originalAiText;}
-          editing=null;save();renderNotes();};
+          editing=null;session.save();renderNotes();};
       }
     });
-    progress();for(const m of [markers,cards])m.get(selected)?.classList.add('selected');connect();
+    progress();syncMarkers();for(const m of [markers,cards])m.get(selected)?.classList.add('selected');connect();
     if(focus){select(focus,'marker');cards.get(focus).querySelector('textarea').focus({preventScroll:true});}
   }
   function close(){menu?.remove();menu=null;}
@@ -571,10 +934,10 @@ export function workspace(p,api){
       });
       const fig=el('figure');fig.innerHTML='<svg viewBox="0 0 320 64"><g fill="#dbe5e3" stroke="#547066"><rect x="8" y="15" width="78" height="32" rx="5"/><rect x="119" y="15" width="80" height="32" rx="5"/><rect x="234" y="15" width="78" height="32" rx="5"/><path d="M86 31h33m80 0h35"/></g><g text-anchor="middle" font-size="12"><text x="47" y="35">Sensor</text><text x="159" y="35">Encoder</text><text x="273" y="35">Policy</text></g></svg>';fig.append(el('figcaption','Figure '+page.pageNumber+'. Contact feedback pathway.'));sheet.append(fig);
     }
-    sheet.oncontextmenu=e=>{if(p.status!=='waiting_for_check')return;e.preventDefault();close();const r=sheet.getBoundingClientRect(),excerpt=getSelection().toString(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
+    sheet.oncontextmenu=e=>{if(p.status!=='waiting_for_check'||session.state().busy)return;e.preventDefault();close();const r=sheet.getBoundingClientRect(),excerpt=getSelection().toString(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
       menu=el('div','','menu');const add=el('button','+ Add Annotation'),copy=el('button','Copy Excerpt');menu.append(add,copy);document.body.append(menu);
       menu.style.left=Math.min(innerWidth-menu.offsetWidth,e.clientX)+'px';menu.style.top=Math.min(innerHeight-menu.offsetHeight,e.clientY)+'px';
-      add.onclick=()=>{const id=crypto.randomUUID();editing=id;p.annotations.push({id,source:'manual',page:page.pageNumber,x,y,excerpt,text:'',status:'pending'});renderNotes(id);close();};
+      add.onclick=()=>{if(session.state().busy)return;exportBar.hidden=true;const id=crypto.randomUUID();editing=id;p.annotations.push({id,source:'manual',page:page.pageNumber,x,y,excerpt,text:'',status:'pending'});session.save();renderNotes(id);close();};
       copy.onclick=()=>{navigator.clipboard.writeText(excerpt);close();};};
   }
   const tools=$('.tools').querySelectorAll('button'), zoomOut=$('.tools output');
@@ -668,5 +1031,5 @@ export function workspace(p,api){
   document.addEventListener('pointerdown',outside);onkeydown=onkeyup=key;notes.onscroll=sheets.onscroll=connect;
   const observer=new ResizeObserver(syncBaseWidth);observer.observe(sheets);observer.observe(panes);
   sheets.style.setProperty('--pdf-zoom','1');syncBaseWidth();zoomOut.textContent='100%';renderNotes();
-  return ()=>{clearTimeout(commitTimer);if(raf)cancelAnimationFrame(raf);observer.disconnect();sheets.removeEventListener('wheel',onWheel);sheets.removeEventListener('gesturestart',onGestureStart);sheets.removeEventListener('gesturechange',onGestureChange);sheets.removeEventListener('gestureend',onGestureEnd);sheets.removeEventListener('touchstart',onTouchStart);sheets.removeEventListener('touchmove',onTouchMove);sheets.removeEventListener('touchend',onTouchEnd);document.removeEventListener('pointerdown',outside);onkeyup=onkeydown=null;close();};
+  return ()=>{session.dispose();clearTimeout(commitTimer);if(raf)cancelAnimationFrame(raf);observer.disconnect();sheets.removeEventListener('wheel',onWheel);sheets.removeEventListener('gesturestart',onGestureStart);sheets.removeEventListener('gesturechange',onGestureChange);sheets.removeEventListener('gestureend',onGestureEnd);sheets.removeEventListener('touchstart',onTouchStart);sheets.removeEventListener('touchmove',onTouchMove);sheets.removeEventListener('touchend',onTouchEnd);document.removeEventListener('pointerdown',outside);onkeyup=onkeydown=null;close();};
 }

@@ -24,3 +24,7 @@ jobs:
         run: python -m unittest discover -s pdf-ingestor/tests -v
       - name: Run Node engine & workspace tests
         run: npm test
+      - name: Verify writing examples and packaged teaching data
+        run: |
+          node --test research/writing/dataset.test.mjs
+          node research/writing/runtime.mjs --check

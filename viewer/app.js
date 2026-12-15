@@ -12,23 +12,26 @@ export async function api(path,body){
   const res=await fetch('/advisor-memory/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
   return readJson(res);
 }
-let cleanup=()=>{};
+let cleanup=()=>{},navigation=0;
 function message(e,persistMs=6000){notice.textContent=typeof e==='string'?e:e.message;notice.hidden=false;if(persistMs>0)setTimeout(()=>notice.hidden=true,persistMs);}
 window.addEventListener('unhandledrejection',e=>message(e.reason));
 async function boot(){
+  const current=++navigation;
   const [g,papers]=await Promise.all([api('graph'),api('papers')]);
+  if(current!==navigation)return;
   useData(g,'Desktop');counts.textContent=g.nodes.length+' Nodes · '+g.nodes.filter(n=>n.nodeType==='criterion').length+' Criteria · '+g.nodes.filter(n=>n.nodeType==='episode').length+' Anchors';
   const targetId=location.hash.slice(1);
   const summary=targetId?papers.find(p=>p.id===targetId):null;
   overview.hidden=!!summary;review.hidden=!summary;cleanup();
   if(summary){
     const full=await api('papers?id='+encodeURIComponent(summary.id));
+    if(current!==navigation)return;
     cleanup=workspace(full,api);
     return;
   }
   cleanup=network(g);
   const open=p=>location.hash=p.id;
-  queues.replaceChildren(queue('Waiting for Check',papers.filter(p=>p.status==='waiting_for_check'),open),queue('To Do',papers.filter(p=>p.status==='todo'),open));
+  queues.replaceChildren(queue('Advisor review',papers.filter(p=>p.status==='waiting_for_check'),open),queue('To Do',papers.filter(p=>p.status==='todo'),open));
   if(papers.some(p=>p.status==='finalized'))queues.append(queue('Finalized',papers.filter(p=>p.status==='finalized'),open));
 }
 window.boot=boot;onhashchange=boot;propose.onclick=()=>drawer.showModal();

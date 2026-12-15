@@ -11,6 +11,8 @@ function proposalCard(p, nodes, online) {
   }
   const status = {pending:'待审批',approved:'已批准',rejected:'已拒绝',applying:'批准中'}[p.status] || p.status;
   add(row, 'summary', status + ' · ' + p.draftCriterion.content);
+  const writing = p.draftCriterion.writingRuleId;
+  if (writing) add(row, 'p', writing + ' · 批准后加入个人写作记忆，通用判据保持不变。');
   add(row, 'p', '操作：' + p.action);
   function criterion(title, c) {
     const section = add(row, 'section', '');
@@ -24,8 +26,17 @@ function proposalCard(p, nodes, online) {
   criterion('拟议判据', p.draftCriterion);
   for (const ep of p.episodes || []) {
     const section = add(row, 'section', '');
-    add(section, 'h4', ep.exception ? '豁免案例' : ep.verdict === 'BLOCK' ? '阻塞案例' : '放行 / LGTM');
-    add(section, 'p', ep.excerptVerified === true ? '已匹配会话原文' :
+    const role = writing && ep.paperMeta?.revisionRole;
+    const label = role === 'before' ? '原稿 · 导师意见' :
+      role === 'after' ? (ep.paperMeta.outcome === 'resolved' ? '修订稿 · 导师确认已解决' : '修订稿 · 仍需修改') :
+      writing && ep.verdict === 'BLOCK' ? '原稿 · 写作意见' :
+      ep.exception ? '豁免案例' : ep.verdict === 'BLOCK' ? '阻塞案例' : '放行 / LGTM';
+    add(section, 'h4', label);
+    if (role === 'before' && ep.paperMeta.precedingContext) {
+      add(section, 'p', '上文');
+      add(section, 'blockquote', ep.paperMeta.precedingContext);
+    }
+    add(section, 'p', ep.excerptVerified === true ? (writing ? '已匹配论文原文' : '已匹配会话原文') :
       ep.excerptVerified === false ? '待核对原文' : '尚无核验记录');
     add(section, 'blockquote', ep.manuscriptExcerpt);
     add(section, 'p', '评语：' + ep.reviewComment);

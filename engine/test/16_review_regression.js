@@ -208,7 +208,7 @@ doc=pdf.open()
 page=doc.new_page()
 page.insert_text((70,80),"The data were collected\\nfrom one record.")
 doc.save('paper.pdf')`]);
-      const annotations=['Review A','Review B'].map(text=>({page:1,x:.9,y:.96,text,excerpt:'The data were collected from one record.'}));
+      const annotations=['Review A','Review B'].map(text=>({source:'manual',status:'saved',page:1,x:.9,y:.96,text,excerpt:'The data were collected from one record.'}));
       fs.writeFileSync(path.join(dir,'spec.json'),JSON.stringify({annotations}));
       run([path.resolve(__dirname,'../src/workspace_pdf.py'),'--export','paper.pdf','spec.json','out.pdf']);
       const result=JSON.parse(run(['-c',`import pymupdf as pdf, json
