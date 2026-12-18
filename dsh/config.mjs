@@ -1,10 +1,15 @@
 export const CONFIG_SPEC = [
   {key:'enabled', type:'boolean', default:true},
+  {key:'mentorId', type:'string', default:''},
+  {key:'projectId', type:'string', default:''},
+  {key:'publicPack', type:'string', default:''},
   {key:'provider', type:'string', default:''},
   {key:'model', type:'string', default:''},
   {key:'peerModel', type:'string', default:'auto'},
   {key:'peerProvider', type:'string', default:''},
   {key:'recallAllActive', type:'boolean', default:true},
+  {key:'criterionFirst', type:'boolean', default:false},
+  {key:'rustRank', type:'boolean', default:false},
   {key:'reviewTopK', type:'number', default:6, min:0, max:100},
   {key:'reviewMode', type:'boolean', default:false},
   {key:'visualReview', type:'boolean', default:true},
@@ -61,7 +66,7 @@ function coerce(field, value) {
 
 /**
  * 把原始配置（来自 `cordis.patch.yml` 的 `config:`）规整成一定合法的配置对象。
- * **永不抛错** —— 坏配置退回默认值。
+ * 身份配置读取失败时拒绝打开档案，防止回退到未隔离的历史数据。
  *
  * @param {unknown} raw
  * @returns {Record<string, any>}
@@ -70,7 +75,14 @@ export function resolveConfig(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
   /** @type {Record<string, any>} */
   const out = {};
-  for (const field of CONFIG_SPEC) out[field.key] = coerce(field, src[field.key]);
+  for (const field of CONFIG_SPEC) {
+    const value=src[field.key];
+    if (['mentorId','projectId','publicPack'].includes(field.key) && value!==undefined) {
+      const name=unref(value);
+      if(typeof name!=='string')throw Error('Invalid workspace configuration: '+field.key);
+      out[field.key]=name;
+    } else out[field.key] = coerce(field, value);
+  }
   return out;
 }
 

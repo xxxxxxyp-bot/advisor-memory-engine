@@ -22,6 +22,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
         args.pdf_path,
         min_vector_font_pt=args.min_font_pt,
         near_dup_hamming=args.near_dup_hamming,
+        semantic_only=args.semantic_only,
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
@@ -122,6 +123,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_aud = sub.add_parser("audit", help="Run pre-review visual and structural PDF audit")
     p_aud.add_argument("pdf_path", help="PDF file path to audit")
     p_aud.add_argument("--min-font-pt", type=float, default=7.2)
+    p_aud.add_argument("--semantic-only", action="store_true")
     p_aud.add_argument("--near-dup-hamming", type=int, default=6)
     p_aud.set_defaults(func=cmd_audit)
 

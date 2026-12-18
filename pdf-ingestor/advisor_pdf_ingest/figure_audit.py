@@ -67,6 +67,7 @@ def audit_pdf(
     *,
     min_vector_font_pt: float = 7.2,
     near_dup_hamming: int = 6,
+    semantic_only: bool = False,
 ) -> dict[str, Any]:
     p = Path(pdf_path).expanduser().resolve()
     if not p.is_file():
@@ -99,7 +100,7 @@ def audit_pdf(
             chap = page_to_chap.get(page_num, "")
 
             # 1. Tiny vector font scan
-            tdict = page.get_text("dict")
+            tdict = {} if semantic_only else page.get_text("dict")
             tiny_spans: list[tuple[float, str]] = []
             for block in tdict.get("blocks", []):
                 for line in block.get("lines", []):
@@ -127,7 +128,7 @@ def audit_pdf(
                     continue
                 xref_pages.setdefault(xref, set()).add(page_num)
                 try:
-                    rects = page.get_image_rects(xref) or []
+                    rects = [] if semantic_only else (page.get_image_rects(xref) or [])
                     for r in rects:
                         if r.width > 40:
                             eff_dpi = pw / (r.width / 72.0)
@@ -158,6 +159,8 @@ def audit_pdf(
                     })
 
             # 4. Multi-panel figure caption heuristic
+            if semantic_only:
+                continue
             page_text = page.get_text("text") or ""
             panel_tags: set[str] = set()
             has_fig_caption = bool(FIG_LINE_RE.search(page_text))

@@ -30,4 +30,11 @@ function fill(template, vars) {
 
 module.exports = { TEMPLATES, fill };
 
-module.exports.reviewProposalPrompt = '提取导师明确采纳、驳回、纠偏的审稿标准。普通论文内容不产生提案。输出 JSON 数组，无反馈返回 []。每项含 action、可选 targetCriterionId、draftCriterion {content,severity,triggerCondition,passCondition}。severity 为 MUST_BLOCK、SHOULD_RAISE、TIER2_RADAR 或 IGNORE。只写模型无关的声明式标准。若有明确底层立场或领域概念，可在 draftCriterion.groundedIn 给出 {nodeType:"stance" 或 "concept",content} 数组。有真实案例时提供 evidenceEpisode 数组，含 manuscriptExcerpt 完整逐字原文、reviewComment、BLOCK/PASS verdict。豁免案例加 exception:true。不得编造反例。';
+module.exports.reviewProposalPrompt = [
+  '提取导师明确采纳、驳回、纠偏的审稿标准。普通论文内容不产生提案。输出 JSON 数组，无反馈返回 []。',
+  '纯格式规范不进入学术判据或案例。混合反馈只提取其中的学术要求，保留图表分组、变量与单位、图例对应关系、统计范围和图文矛盾等有实质含义的问题。',
+  '已有标准补充案例使用 action="append"，提供准确的 targetCriterionId 和 evidenceEpisode，省略 draftCriterion。没有真实原文或批语时跳过补例。',
+  '仅在导师明确改变标准本身时使用 action="revise" 和目标 ID。新增独立标准使用 action="adopt"，省略目标 ID。',
+  '改版和新增均需完整 draftCriterion {content,severity,triggerCondition,passCondition}。severity 为 MUST_BLOCK、SHOULD_RAISE、TIER2_RADAR 或 IGNORE。只写模型无关的声明式标准。若有明确底层立场或领域概念，可在 draftCriterion.groundedIn 给出 {nodeType:"stance" 或 "concept",content} 数组。',
+  '有真实案例时提供 evidenceEpisode 数组，含 manuscriptExcerpt 完整逐字原文、reviewComment、BLOCK/PASS verdict。豁免案例加 exception:true。不得编造反例。'
+].join('\n');

@@ -10,7 +10,7 @@
 
 ```yaml
 project: advisor-memory-engine
-version: 1.6.0
+version: 1.7.0
 review_edition: 8
 repository: https://github.com/xxxxxxyp-bot/advisor-memory-engine
 license: MIT
@@ -65,7 +65,7 @@ Agents operating or modifying this codebase MUST respect these invariants:
 advisor-memory-engine/
 ├── OnlyForAI.md                  # THIS FILE: machine-facing identity, spec & playbooks
 ├── AGENT_INSTALL.md              # Human+Agent conversational onboarding script
-├── package.json                  # ESM pkg ("advisor-memory-engine" v1.6.0, "dsh-plugin" keyword), zero runtime deps, runs postinstall Python check/setup
+├── package.json                  # ESM pkg ("advisor-memory-engine" v1.7.0, "dsh-plugin" keyword), zero runtime deps, runs postinstall Python check/setup
 ├── cordis.patch.yml              # Default Cordis plugin config block (id: advisor-memory)
 ├── dsh/
 │   ├── host.mjs                  # Cordis entry (apply): registers 9 advisor_* tools, hooks systemPrompt & turn-stopping, mounts viewerRoutes
@@ -129,7 +129,7 @@ advisor-memory-engine/
    - `advisor_discover_history`: Recursively scans historical advisor folders (`--scan-history`), inspects PDFs to classify **real native-annotated PDFs vs. unannotated clean PDFs** (avoiding wasting LLM tokens on clean papers), pairs same-basename clean originals (`cleanPdf`) and review text/Markdown files (`reviewText`), and ignores cache/trash directories.
    - `advisor_ingest_pdf`: Supports single `inputPath` OR batch `inputPaths` arrays, multi-modal VLM crop inspection (native Mac Preview highlights/notes, optional pixel-diff against `cleanPdf`, flattened ink detection, `maxCropsPerDoc` defaulting to `30` for long theses, `privacyMode: 'standard' | 'redact_excerpts'`), outputting structured `PENDING` proposals in `proposals.jsonl`.
 3. **Deterministic Pre-Review PDF Self-Audit (`advisor_audit_pdf`)**:
-   - Runs locally without consuming LLM tokens to flag: cross-page duplicate/near-duplicate figures via dHash Hamming distance (`nearDupHamming`, default `6`), unreadable small vector fonts (`minFontPt`, default `7.2`), high subpanel density, and section length balance.
+   - Check cross-page graphic reuse and chapter structure. Keep font sizes, image DPI and overflow in the independent local Paper Linter report. See [Edition 14](docs/edition14-memory.md) for separate policy approvals.
 4. **Live Cognitive Recall & Continuous Evolution**:
    - `advisor:memory` system prompt section injects recalled advisor criteria & contrast anchors every turn (full-active offline mode or OpenAI-compatible semantic embedding mode via `MEM_BASE_URL` / `MEM_EMBED_MODEL`).
    - `agent/turn-stopping` hook automatically extracts candidate preference deltas from conversation turns (`reviewProposalPrompt`) and queues them as `PENDING` proposals.
@@ -176,7 +176,7 @@ When a user says *"install advisor-memory"*, *"configure my review preferences"*
 
 Before Auto Review, verify that every selected provider is authorized for the manuscript. The primary and peer may each receive the complete text, layout, criteria and draft questions in multiple requests. Visual review sends rendered pages to the primary model and may send the same plot crops to both providers. DSH may retain attachments. Protect workspace originals, rendered images, annotations, source quotes and exported files.
 
-1. **Fast Structural Self-Audit**: Run `advisor_audit_pdf({ "inputPath": "/abs/path/to/paper.pdf" })`. Surface any duplicate figures, tiny fonts (`< 7.2 pt`), or crowded layouts before deep reading.
+1. **Fast Structural Self-Audit**: Run `advisor_audit_pdf({ "inputPath": "/abs/path/to/paper.pdf" })`. Check image reuse in context. Keep all suggested revisions pending for mentor review.
 2. **Criterion-Grounded Review**: Call `advisor_recall({ "query": "<paper topic / method / claims>" })` and review against `MUST_BLOCK`, `SHOULD_RAISE`, and `TIER2_RADAR` cards plus contrast anchors.
 3. **Interactive Visual Review & Native PDF Export**:
    - User reviews in Web Viewer (`/advisor-memory/viewer`), runs `Re-run Auto Review` / edits manual notes / clicks `Finalize & Propose Memory`.
@@ -195,7 +195,7 @@ Before Auto Review, verify that every selected provider is authorized for the ma
 | `advisor_install_pack` | *(none)* | `packId`, `mode` (`pack\|empty`), `includeCriteriaIds`, `includeKeywords`, `noDemo`, `clearDemoPapers`, `setupPython`, `force` | Live-load full pack or 2-hop subset, reset empty, clear demo papers, setup `.venv`, clear prompt cache |
 | `advisor_discover_history` | `rootPath` | `maxFiles` (default `80`) | Recursively scan folder for annotated PDFs, paired clean PDFs & text reviews (skipping plain PDFs) |
 | `advisor_ingest_pdf` | *(none — pass `inputPath` or `inputPaths`)* | `inputPath`, `inputPaths`, `cleanPdf`, `reviewText`, `detectFlattened` (default `true`), `privacyMode` (`standard\|redact_excerpts`), `maxCropsPerDoc` (default `30`), `dryRun` | Extract Mac PDF annotations + diff highlights + text into `PENDING` preference proposals |
-| `advisor_audit_pdf` | `inputPath` | `minFontPt` (default `7.2`), `nearDupHamming` (default `6`) | Deterministic check for cross-page image dHash duplicates, tiny vector fonts, density & pacing |
+| `advisor_audit_pdf` | `inputPath` | `nearDupHamming` (default `6`) | Check cross-page image reuse and chapter structure |
 | `advisor_recall` | `query` | `topK` (optional override; `0` = all) | Retrieve top active advisor criteria & contrast anchors via offline bilingual BM25 / hybrid scoring |
 | `advisor_propose` | `action`, `draftCriterion` | `targetCriterionId`, `evidenceEpisode` | Submit a `PENDING` evolution proposal (`MUST_BLOCK\|SHOULD_RAISE\|TIER2_RADAR\|IGNORE`) |
 | `advisor_decide_proposal` | `id`, `approve` (`boolean`) | — | Approve (mutating graph + clearing render cache) or reject a `PENDING` proposal |

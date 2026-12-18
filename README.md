@@ -7,6 +7,12 @@
 
 ---
 
+## v1.7.0 · Edition 14 第七阶段 · 本地格式检查和学术审稿
+
+Paper Linter 在本地检查图内字号、图像 DPI、页面越界与图像重复。执行 `npm run build:rust` 构建 Rust 工具。格式规范独立审批，检查结果另存为本地报告。图表分组、数据含义、跨章复用、写作与科学证据仍由审稿模型判断。A 至 E 只调整首轮阅读顺序，所有学术候选仍需导师逐条审核。
+
+个人记忆只复核已有 AI 批注，保留原文、原始科学问题和导师逐条裁决。支持连续上下文补全、多处证据核验、修改目的细分、表格百分比复核及经独立审批的项目放行案例。已有判据补例使用 `append`，保留原声明、条件、写作映射和已有实证。项目模式由可信宿主显式绑定 `mentorId` 和 `projectId`。批注审批、案例归属、跨稿偏好和指定模型权限分别记录。同稿返修按版本和问题跟踪，偏好可撤销。详见[后端操作和验证说明](docs/edition14-memory.md)。
+
 ## v1.6.0 · Edition 13 按修改目的审阅论文
 
 默认启用 `purposeReview`。分章审阅、图表复核和开放问题复判会增加模型调用量，尤其是长论文。首读分别判断信息传递、逻辑、比较和范围，合并前检查一处修改能否同时解决两个问题。独立副审可用时，PDF 审阅增加物理假设、替代方案和图表组织检查。包含连续或间断章节的稿件支持分章首读和跨章核查。保留原始页码，按图注定位，疑似图示复用时并排比较两页图像。详见[审阅说明](docs/writing-review.md)。
@@ -88,13 +94,17 @@ Agent 会自动串联调用 `advisor_list_packs` → `advisor_install_pack` → 
 | `advisor_install_pack` | 实时安装领域包、按 ID/关键词子集引入闭合锚点、清空示例论文或初始化空库与 Python 环境 |
 | `advisor_discover_history` | 离线递归扫描历史文件夹，自动筛选含批注 PDF 与历史审稿文本 |
 | `advisor_ingest_pdf` | 对单文件、目录或 `inputPaths` 自动筛选结果抽取个人审稿规则提案 |
-| `advisor_audit_pdf` | 审前确定性自检（跨页重图、微小矢量字号、多子图密度、章节篇幅失衡） |
+| `advisor_audit_pdf` | 跨页图像复用与章节结构线索。字号及 DPI 另见本地 Paper Linter |
 | `advisor_recall` | 离线双语 BM25 / 语义混合召回匹配当前稿件的 Top-K 活跃判据（支持 `topK`）与对比锚点 |
 | `advisor_propose` | 从纯文本审稿信或实时对话反馈提炼演化提案 |
 | `advisor_decide_proposal` | 批准或驳回待审提案 |
 | `advisor_export_pdf` | 导出统一导师样式（`Advisor`）的原生批注 PDF |
 
 ---
+
+## 可选 Rust 检索
+
+开启 `criterionFirst` 后可先匹配判据，再取回选中判据的完整证据。本地构建后还可启用 [Rust 倒排索引与 BM25 评分](docs/native-retrieval.md)。两个开关默认均关闭，正常安装无须 Rust 工具链。
 
 ## 测试
 

@@ -185,6 +185,7 @@ describe('PDF 批注个人特征导入（Node 桥接与 DSH 工具）', () => {
       const auditRes = await tools.advisor_audit_pdf.execute({ inputPath: pdfPath });
       check.equal(auditRes.ok, true);
       check.equal(auditRes.pages, 1);
+      check.deepEqual(Object.keys(auditRes).sort(), ['chapter_balance','duplicate_figures','ok','pages']);
 
       const res = await tools.advisor_ingest_pdf.execute({ inputPath: pdfPath });
       check.equal(res.dryRun, false);

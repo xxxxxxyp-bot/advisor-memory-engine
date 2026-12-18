@@ -12,9 +12,12 @@
 
 const { cosine } = require('./vector');
 const { TEMPLATES } = require('./prompts');
+const { sameTexts } = require('./native_rank');
+const { isFormattingOnly } = require('./review_scope');
 
 const DEFAULTS = {
   recallAllActive: true,
+  criterionFirst: false,
   reviewTopK: 0,
   keepMustBlock: true,
   topK: Infinity,
@@ -95,22 +98,10 @@ function termFreqMap(tokens) {
   return tf;
 }
 
-/**
- * Rank active review cards against a manuscript/chat query via BM25 lexical matching
- * (optionally blended with dense cosine similarity when queryVector is provided).
- * Always preserves MUST_BLOCK criteria when keepMustBlock is enabled.
- */
-function rankReviewCardsLexical(cards, query, { topK = 10, keepMustBlock = true, queryVector = null } = {}) {
-  const k = Number(topK);
-  if (!Array.isArray(cards) || !cards.length) return [];
-  if (!Number.isFinite(k) || k <= 0 || !String(query || '').trim()) return cards;
-
-  const mustBlock = keepMustBlock ? cards.filter(c => c.criterion?.severity === 'MUST_BLOCK') : [];
-  if (cards.length <= k && !queryVector?.length) return cards;
-
+function lexicalScores(cards, query) {
   const docs = cards.map(card => {
     const tokens = tokenizeLexical(buildCardText(card));
-    return { card, tf: termFreqMap(tokens), len: Math.max(1, tokens.length) };
+    return { tf: termFreqMap(tokens), len: Math.max(1, tokens.length) };
   });
   const df = new Map();
   let lenSum = 0;
@@ -124,7 +115,7 @@ function rankReviewCardsLexical(cards, query, { topK = 10, keepMustBlock = true,
   const k1 = 1.5;
   const b = 0.75;
 
-  const rawBm25 = docs.map(d => {
+  return docs.map(d => {
     let score = 0;
     for (const [tok, qcnt] of qTf.entries()) {
       const f = d.tf.get(tok) || 0;
@@ -136,12 +127,30 @@ function rankReviewCardsLexical(cards, query, { topK = 10, keepMustBlock = true,
     }
     return score;
   });
+}
 
-  const maxBm25 = Math.max(0, ...rawBm25);
-  const ranked = docs.map((d, idx) => {
+/**
+ * Rank active review cards against a manuscript/chat query via BM25 lexical matching
+ * (optionally blended with dense cosine similarity when queryVector is provided).
+ * Always preserves MUST_BLOCK criteria when keepMustBlock is enabled.
+ */
+function rankReviewCardsLexical(cards, query, { topK = 10, keepMustBlock = true, queryVector = null } = {}, prepared) {
+  const k = Number(topK);
+  if (!Array.isArray(cards) || !cards.length) return [];
+  if (!Number.isFinite(k) || k <= 0 || !String(query || '').trim()) return cards;
+
+  const mustBlock = keepMustBlock ? cards.filter(c => c.criterion?.severity === 'MUST_BLOCK') : [];
+  if (cards.length <= k && !queryVector?.length) return cards;
+
+  // The store may change while an asynchronous worker scores the previous snapshot.
+  // Match all current texts, then select from the live cards only.
+  const rawBm25 = prepared && sameTexts(prepared.texts, cards.map(buildCardText))
+    ? prepared.scores : lexicalScores(cards, query);
+  const maxBm25 = rawBm25.reduce((a, b) => Math.max(a, b), 0);
+  const ranked = cards.map((card, idx) => {
     let score = rawBm25[idx];
     if (queryVector?.length) {
-      const cardNodes = [d.card.criterion, ...(d.card.evidence || []).map(e => e.node)].filter(Boolean);
+      const cardNodes = [card.criterion, ...(card.evidence || []).map(e => e.node)].filter(Boolean);
       let maxCos = 0;
       for (const n of cardNodes) {
         if (n.reviewVector?.length === queryVector.length) {
@@ -151,8 +160,8 @@ function rankReviewCardsLexical(cards, query, { topK = 10, keepMustBlock = true,
       const normBm25 = maxBm25 > 0 ? score / maxBm25 : 0;
       score = normBm25 + Math.max(0, maxCos);
     }
-    const sevRank = SEVERITY_PRIORITY.indexOf(d.card.criterion?.severity);
-    return { card: { ...d.card, relevanceScore: Number(score.toFixed(4)) }, score, sevRank: sevRank === -1 ? 99 : sevRank, idx };
+    const sevRank = SEVERITY_PRIORITY.indexOf(card.criterion?.severity);
+    return { card: { ...card, relevanceScore: Number(score.toFixed(4)) }, score, sevRank: sevRank === -1 ? 99 : sevRank, idx };
   });
 
   ranked.sort((a, b) => (b.score - a.score) || (a.sevRank - b.sevRank) || (a.idx - b.idx));
@@ -260,49 +269,94 @@ function humanizeAge(ms) {
   return `${Math.floor(mo / 12)}年前`;
 }
 
-/**
- * 完整检索流程。
- * @returns {{promptText:string, items:Array, stats:object}}
- */
-function reviewCards(store, query = '', opts = {}) {
-  const nodes = store.allNodes();
-  const stances = nodes.filter(n => n.nodeType === 'stance' && (!n.status || n.status === 'active'));
-  let cards = [];
-  const vector = opts.queryVector;
+function criterionFirstEnabled(opts) {
+  const topK = Number(opts.reviewTopK);
+  return opts.criterionFirst === true && Number.isFinite(topK) && topK > 0;
+}
+
+function activeReviewHeaders(store, headersOnly = false) {
+  const nodes = headersOnly && store.reviewHeaders ? store.reviewHeaders() : store.allNodes();
+  const stances = nodes.filter(n => n.nodeType === 'stance' && (!n.status || n.status === 'active') && !isFormattingOnly(n));
   // A failed approval can leave its deterministic criterion node in the graph.
   const applyingCriteria = new Set();
   for (const proposal of store.proposals.values()) {
     if (proposal.status === 'applying') applyingCriteria.add(proposal.id + ':criterion');
   }
-  for (const criterion of nodes) {
-    if (criterion.nodeType !== 'criterion' || criterion.status !== 'active') continue;
-    if (applyingCriteria.has(criterion.id)) continue;
-    const evidence = store.edgesOf(criterion.id).flatMap(edge => {
-      if (edge.targetId === criterion.id && ['TRIGGERS_BLOCK','SATISFIES_PASS','IGNORED_WHEN'].includes(edge.relation))
-        return [{relation:edge.relation, node:store.getNode(edge.sourceId)}];
-      if (edge.sourceId === criterion.id && edge.relation === 'GROUNDED_IN')
-        return [{relation:edge.relation, node:store.getNode(edge.targetId)}];
-      return [];
-    }).filter(e => e.node);
-    if (opts.recallAllActive === false && query) {
-      const matches = [criterion, ...evidence.map(e => e.node)].some(n =>
-        vector?.length && n.reviewVector?.length === vector.length &&
-        cosine(vector, n.reviewVector) >= (opts.minSimilarity ?? DEFAULTS.minSimilarity));
-      if (!matches) continue;
+  const criteria = nodes.filter(n => n.nodeType === 'criterion' && n.status === 'active' &&
+    !applyingCriteria.has(n.id) && !isFormattingOnly(n));
+  return { stances, criteria };
+}
+
+// Proposal extraction needs declarations alone, even when the graph has many cases.
+function activeReviewCriteria(store) {
+  return activeReviewHeaders(store, true).criteria.sort((a,b) =>
+    SEVERITY_PRIORITY.indexOf(a.severity) - SEVERITY_PRIORITY.indexOf(b.severity));
+}
+
+function attachEvidence(store, card) {
+  const {criterion} = card;
+  const evidence = store.edgesOf(criterion.id).flatMap(edge => {
+    if (edge.targetId === criterion.id && ['TRIGGERS_BLOCK','SATISFIES_PASS','IGNORED_WHEN'].includes(edge.relation))
+      return [{relation:edge.relation, node:store.getNode(edge.sourceId)}];
+    if (edge.sourceId === criterion.id && edge.relation === 'GROUNDED_IN')
+      return [{relation:edge.relation, node:store.getNode(edge.targetId)}];
+    return [];
+  // A stored episode's content can be the manuscript excerpt. Only the
+  // reviewer's comment determines whether it is a presentation preference.
+  }).filter(({node}) => node && !isFormattingOnly(node.nodeType === 'episode' ? node.reviewComment : node));
+  const missingVerdicts = ['BLOCK','PASS'].filter(
+    verdict => !evidence.some(e => e.node.nodeType === 'episode' && e.node.verdict === verdict));
+  return { ...card, evidence, missingVerdicts };
+}
+
+function collectReviewCards(store, query, opts) {
+  const deferred = criterionFirstEnabled(opts);
+  const { stances, criteria } = activeReviewHeaders(store, deferred);
+  const cards = [];
+  const vector = opts.queryVector;
+  const filter = opts.recallAllActive === false && String(query || '').trim();
+  for (const criterion of criteria) {
+    // Neither lexical nor vector matching sees case text in the first stage.
+    const card = deferred ? { criterion } : attachEvidence(store, { criterion });
+    const required = deferred && opts.keepMustBlock !== false && criterion.severity === 'MUST_BLOCK';
+    if (filter && !required) {
+      const candidates = deferred ? [criterion] : [criterion, ...card.evidence.map(e => e.node)];
+      if (!candidates.some(n => vector?.length && n.reviewVector?.length === vector.length &&
+        cosine(vector, n.reviewVector) >= (opts.minSimilarity ?? DEFAULTS.minSimilarity))) continue;
     }
-    cards.push({criterion, evidence, missingVerdicts:['BLOCK','PASS'].filter(
-      verdict => !evidence.some(e => e.node.nodeType === 'episode' && e.node.verdict === verdict))});
+    cards.push(card);
   }
+  return { stances, cards };
+}
+
+async function prepareNativeScores(store, query, opts, ranker, logger) {
+  const topK = Number(opts.reviewTopK ?? DEFAULTS.reviewTopK);
+  if (!Number.isFinite(topK) || topK <= 0 || !String(query || '').trim()) return;
+  const { cards } = collectReviewCards(store, query, opts);
+  if (cards.length <= topK) return;
+  const texts = cards.map(buildCardText);
+  try {
+    const scores = await ranker.score(texts, query, LEXICAL_STOPWORDS);
+    return { texts, scores };
+  } catch {
+    logger?.('native_rank_fallback', {});
+  }
+}
+
+function reviewCards(store, query = '', opts = {}, prepared) {
+  let { stances, cards } = collectReviewCards(store, query, opts);
+  const vector = opts.queryVector;
   const topK = Number(opts.reviewTopK ?? DEFAULTS.reviewTopK);
   if (Number.isFinite(topK) && topK > 0 && String(query || '').trim() && cards.length > topK) {
     cards = rankReviewCardsLexical(cards, query, {
       topK,
       keepMustBlock: opts.keepMustBlock !== false,
       queryVector: vector
-    });
+    }, prepared);
   } else {
     cards.sort((a,b) => SEVERITY_PRIORITY.indexOf(a.criterion.severity) - SEVERITY_PRIORITY.indexOf(b.criterion.severity));
   }
+  if (criterionFirstEnabled(opts)) cards = cards.map(card => attachEvidence(store, card));
   return {stances, cards};
 }
 
@@ -324,7 +378,7 @@ function renderCards({stances, cards}) {
   return lines.join('\n');
 }
 
-function retrieve(store, queryVec, opts = {}) {
+function retrieve(store, queryVec, opts = {}, prepared) {
   const cfg = { ...DEFAULTS, ...opts, weights: { ...DEFAULTS.weights, ...(opts.weights || {}) } };
   const nowMs = opts.nowMs || Date.now();
 
@@ -343,7 +397,7 @@ function retrieve(store, queryVec, opts = {}) {
   scored.sort((a, b) => b.score - a.score);
   const picked = cfg.rerankTopN ? scored.slice(0, cfg.rerankTopN) : scored;
 
-  const review = reviewCards(store, opts.query, {...cfg, queryVector:queryVec});
+  const review = reviewCards(store, opts.query, {...cfg, queryVector:queryVec}, prepared);
   const included = new Set();
   for (const node of [...review.stances, ...review.cards.flatMap(c => [c.criterion, ...c.evidence.map(e => e.node)])]) {
     if (!included.has(node.id)) picked.push({node, viaGraph:true});
@@ -371,4 +425,4 @@ function formatPrompt(items, nowMs) {
   return `${header}${lines.join('\n')}\n`;
 }
 
-module.exports = { reviewCards, renderCards, retrieve, recall, expand, formatPrompt, humanizeAge, recencyScore, scoreNode, tokenizeLexical, rankReviewCardsLexical, DEFAULTS };
+module.exports = { criterionFirstEnabled, activeReviewHeaders, activeReviewCriteria, prepareNativeScores, reviewCards, renderCards, retrieve, recall, expand, formatPrompt, humanizeAge, recencyScore, scoreNode, tokenizeLexical, rankReviewCardsLexical, DEFAULTS };

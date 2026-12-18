@@ -1,15 +1,17 @@
 # Advisor-Memory-Engine
 
 **An evolving academic paper review memory engine and interactive review workspace for DeepSeek Harness (DSH) and research groups.**  
-Version **1.6.0** includes the **Edition 13** manuscript review pipeline, an empty JSONL memory store by default and zero npm runtime dependencies. Seven optional [domain packs](packs/README.md) provide 148 criteria and 490 contrastive anchors across 804 nodes and 644 edges. None presets a `MUST_BLOCK` rule. Chat recall uses offline bilingual BM25 ranking by default (`reviewTopK: 6`).
+Version **1.7.0** includes the **Edition 14** manuscript review pipeline, an empty JSONL memory store by default and zero npm runtime dependencies. Seven optional [domain packs](packs/README.md) provide 148 criteria and 490 contrastive anchors across 804 nodes and 644 edges. None presets a `MUST_BLOCK` rule. Chat recall uses offline bilingual BM25 ranking by default (`reviewTopK: 6`).
 
 > **[For AI Agents: OnlyForAI.md](OnlyForAI.md)** · **[中文文档](README.md)** · **[Agent Setup Playbook](AGENT_INSTALL.md)** · **[Domain Packs](packs/README.md)** · **[PDF Ingestor Guide](pdf-ingestor/README.md)**
 
 ---
 
-## Edition 13 review by revision purpose
+## Edition 14 review and local checks
 
-The default `purposeReview` setting preserves separate questions about information flow, explanation, comparison and scope. A second reviewer checks physical assumptions and feasible alternatives. Captioned graphics undergo a separate panel organization and legibility review. A reuse suggestion requires comparison of the actual pages. Multi-chapter excerpts with standalone chapter headings retain global page references across local readings and document-wide checks. Set this option to `false` for the Edition 12 path. Both configured providers can receive whole manuscripts and page images. Ensure the manuscript is authorized for both before enabling peer review.
+Paper Linter checks label size, image DPI, repeated images and page overflow locally. Run `npm run build:rust` to build the native helpers from the bundled sources. The JS fallback requires no native npm modules. PDF measurement uses PyMuPDF with optional Tesseract for raster labels. The [mentor memory guide](docs/edition14-memory.md) covers project isolation, preference approval, withdrawal and A–E review priorities. Every suggestion still needs an individual decision.
+
+The default `purposeReview` setting preserves separate questions about information flow, explanation, comparison and scope. A second reviewer checks physical assumptions and feasible alternatives. Captioned graphics undergo a separate scientific panel organization review. A reuse suggestion requires comparison of the actual pages. Multi-chapter excerpts with standalone chapter headings retain global page references across local readings and document-wide checks. Set this option to `false` for the Edition 12 path. Both configured providers can receive whole manuscripts and page images. Ensure the manuscript is authorized for both before enabling peer review.
 
 **Mentor review is required.** Generated suggestions start in the sidebar. Approve or reject each one. Editing reopens the decision. Once all decisions have been saved, export creates a separate copy with approved suggestions and saved manual notes only. Finalize & Propose Memory is a separate action. Applying memory proposals requires another approval. The [offline review tool](engine/tools/build_mentor_queue.js) saves local decisions without modifying the PDF or the memory store.
 
@@ -41,7 +43,7 @@ The [guide](docs/writing-review.md) describes eight common criteria, [public rev
 - `advisor_install_pack` — hot-load a pack, selective subset (`includeCriteriaIds` / `includeKeywords` graph closure), clean empty init, `clearDemoPapers`, and `--setup-python`
 - `advisor_discover_history` — recursively scan historical folders, separating annotated PDFs & companion review notes from unannotated files
 - `advisor_ingest_pdf` — extract Mac highlights, sticky notes, flattened handwriting, `cleanPdf` diffs, and `reviewText` into pending proposals (`inputPath` or `inputPaths`)
-- `advisor_audit_pdf` — deterministic pre-review check (duplicate figures, tiny fonts, multi-panel density, chapter balance)
+- `advisor_audit_pdf` — deterministic pre-review check (reused graphics and chapter structure)
 - `advisor_recall` — retrieve matching active criteria via offline bilingual BM25 Top-K (or hybrid semantic) ranking with optional `topK` override and guaranteed `MUST_BLOCK` retention
 - `advisor_propose` / `advisor_decide_proposal` — propose and approve/reject rule evolutions
 - `advisor_export_pdf` — export reviewed PDF with uniform native `Advisor` sticky notes & highlights (rejected notes omitted)

@@ -17,6 +17,8 @@
  */
 
 const { TEMPLATES, fill } = require('./prompts');
+const { targetKey } = require('./review');
+const { isFormattingOnly } = require('./review_scope');
 
 /** 从可能带围栏/废话的文本里抠出第一段合法 JSON。 */
 function looseParse(text) {
@@ -269,22 +271,41 @@ module.exports = {
   buildPersonaSection
 };
 module.exports.reviewProposalPrompt = require('./prompts').reviewProposalPrompt;
-module.exports.parseReviewProposals = function(raw, messages) {
+module.exports.parseReviewProposals = function(raw, messages, criteria) {
   const proposals = looseParse(raw);
   if (!Array.isArray(proposals)) throw Error('expected proposal array');
   const normalizeWhitespace = text => (typeof text === 'string' ? text : '').replace(/\s+/gu, ' ').trim();
   const transcript = (Array.isArray(messages) ? messages : []).map(m => normalizeWhitespace(m?.text));
+  const targets = criteria && new Map(criteria.map(c => [c.id,c]));
   const out = [];
   for (const draft of proposals) {
     if (!draft || typeof draft !== 'object') continue;
+    delete draft.targetKey;
+    if (targets && draft.targetCriterionId) {
+      // Bind to what the model was shown, even if a pack changed in flight.
+      const target = targets.get(draft.targetCriterionId);
+      if (!target || isFormattingOnly(target)) continue;
+      draft.targetKey = targetKey(target);
+    }
     if (draft.evidenceEpisode) {
       const supplied = Array.isArray(draft.evidenceEpisode) ? draft.evidenceEpisode : [draft.evidenceEpisode];
       draft.evidenceEpisode = supplied
-        .filter(e => e && typeof e === 'object')
+        .filter(e => e && typeof e === 'object' && !isFormattingOnly(e.reviewComment))
         .map(e => {
           const excerpt = normalizeWhitespace(e.manuscriptExcerpt);
           return {...e, excerptVerified: Boolean(excerpt) && transcript.some(text => text.includes(excerpt))};
         });
+      if (supplied.length && !draft.evidenceEpisode.length) continue;
+    }
+    // A targeted example is not permission to replace the rule. Older model
+    // responses sometimes used "adopt" or "exempt" for an individual case.
+    if (draft.targetCriterionId && ['append','adopt','exempt'].includes(String(draft.action).trim().toLowerCase())) {
+      draft.action = 'append';
+      delete draft.draftCriterion;
+    }
+    if (isFormattingOnly(draft.draftCriterion)) continue;
+    if (Array.isArray(draft.draftCriterion?.groundedIn)) {
+      draft.draftCriterion.groundedIn = draft.draftCriterion.groundedIn.filter(g => !isFormattingOnly(g));
     }
     out.push(draft);
   }

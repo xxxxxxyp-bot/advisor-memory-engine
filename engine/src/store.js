@@ -44,6 +44,9 @@ class Store {
 
     /** @type {Map<string, object>} id -> node */
     this.nodes = new Map();
+    // Maintain only the small set of candidate headers, in original node order.
+    // The opt-in criterion-first path need not scan every historical episode.
+    this._reviewHeaders = new Map();
     /** @type {Map<string, object>} id -> edge */
     this.edges = new Map();
     /** 邻接表，检索时做图扩展用。id -> Set<edgeId> */
@@ -73,6 +76,7 @@ class Store {
       if (row._deleted) { this.nodes.delete(row.id); this._deleted.nodes++; return; }
       this.nodes.set(row.id, row);
     });
+    this._rebuildReviewHeaders();
     this._loadJsonl(this.edgesFile, (row) => {
       if (row._deleted) {
         this.edges.delete(row.id);
@@ -154,6 +158,19 @@ class Store {
     return this.proposals.delete(id);
   }
 
+  _indexReviewHeader(node) {
+    if (node.nodeType === 'criterion' || node.nodeType === 'stance') {
+      this._reviewHeaders.set(node.id, node);
+    }
+  }
+
+  _rebuildReviewHeaders() {
+    this._reviewHeaders.clear();
+    for (const node of this.nodes.values()) this._indexReviewHeader(node);
+  }
+
+  reviewHeaders() { return Array.from(this._reviewHeaders.values()); }
+
   putNode(node) {
     if (node.nodeType === 'stance') node = { ...node, custom: true };
     if (node.nodeType === 'criterion') {
@@ -166,6 +183,7 @@ class Store {
     if (this.nodes.has(node.id)) throw new Error(`[store] 节点已存在：${node.id}`);
     this._append(this.nodesFile, node);
     this.nodes.set(node.id, node);
+    this._indexReviewHeader(node);
     return node;
   }
 
@@ -178,6 +196,8 @@ class Store {
     // 更新也是追加一行新版本 —— 读的时候后写覆盖先写
     this._append(this.nodesFile, next);
     this.nodes.set(id, next);
+    if (cur.nodeType !== next.nodeType) this._rebuildReviewHeaders();
+    else this._indexReviewHeader(next);
     return next;
   }
 
@@ -188,10 +208,11 @@ class Store {
 deleteNode(id) {
     if (!this.nodes.has(id)) return false;
     this.nodes.delete(id);
+    this._reviewHeaders.delete(id);
     this._deleted.nodes++;
     this._append(this.nodesFile, { id, _deleted: true, deletedAt: Date.now() });
 
-    for (const edge of this.edgesOf(id)) this.deleteEdge(edge.id);
+    for (const edgeId of this.adjacency.get(id) || []) this.deleteEdge(edgeId);
     this.adjacency.delete(id);
     return true;
   }
@@ -240,6 +261,9 @@ deleteNode(id) {
     const out = [];
     for (const eid of ids) {
       const e = this.edges.get(eid);
+      // The target of an append stays active during crash recovery. Publish
+      // all of its new case links together only after the durable decision.
+      if (e?.appendProposalId && this.proposals.get(e.appendProposalId)?.status !== 'approved') continue;
       if (e) out.push(e);
     }
     return out;
@@ -310,6 +334,7 @@ deleteNode(id) {
     }
     this.proposals.clear();
     this.nodes.clear();
+    this._reviewHeaders.clear();
     this.edges.clear();
     this.adjacency.clear();
     this._deleted = { nodes: 0, edges: 0 };

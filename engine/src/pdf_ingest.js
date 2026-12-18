@@ -11,15 +11,17 @@ const { execFile } = require('child_process');
 const { promisify } = require('util');
 
 const { looseParse } = require('./extract');
+const { targetKey } = require('./review');
+const { isFormattingOnly } = require('./review_scope');
 const retrieval = require('./retrieve');
 const pythonEnv = require('./python_env');
 
 const execFileAsync = promisify(execFile);
 
 const ALLOWED_SEVERITIES = new Set(['MUST_BLOCK', 'SHOULD_RAISE', 'TIER2_RADAR', 'IGNORE']);
-const ALLOWED_ACTIONS = new Set(['adopt', 'supersede', 'exempt']);
+const ALLOWED_ACTIONS = new Set(['adopt', 'supersede', 'revise', 'append', 'exempt']);
 const STRONG_FATAL_RE = /(fatal|must[_\s-]?block|must reject|hard stop|unacceptable|invalidates|硬伤|致命|必须拒|不可接受|红线|一票否决|底线)/i;
-const TYPO_ONLY_RE = /(typo|typos|spelling|grammar|punctuation|whitespace|formatting|错别字|拼写|标点|排版|字体)/i;
+const TYPO_ONLY_RE = /(typo|typos|spelling|grammar|punctuation|whitespace|错别字|拼写|标点)/i;
 const METHODOLOGY_RE = /(baseline|ablation|hardware|sensor|sim2real|latency|ground truth|statistical|proof|leakage|eval|metric|experiment|基线|消融|真机|硬件|传感|延迟|实验|统计|指标)/i;
 
 function normWs(text) {
@@ -185,7 +187,7 @@ function collectSignals(bundle, vlmFindings = []) {
     const comment = String(ann.comment || '').trim() ||
       (ann.annot_type === 'StrikeOut' ? `Marked StrikeOut (${ann.color || 'unknown'})` : '');
     if (!comment) continue;
-    const excerpt = String(ann.exact_span || ann.context_window || '').trim() || `[Annotation ${ann.annot_id}]`;
+    const excerpt = String(ann.exact_span || ann.context_window || '').trim();
     signals.push({
       doc_id: ann.doc_id,
       page: ann.page || 1,
@@ -194,7 +196,7 @@ function collectSignals(bundle, vlmFindings = []) {
       color: ann.color,
       polarity_hint: ann.polarity_hint || 'QUESTION',
       comment,
-      excerpt: excerpt.slice(0, 600)
+      excerpt
     });
   }
   for (const vf of vlmFindings) {
@@ -208,7 +210,7 @@ function collectSignals(bundle, vlmFindings = []) {
       polarity_hint: vf.polarity_hint || 'QUESTION',
       severity_hint: vf.severity_hint || 'SHOULD_RAISE',
       comment: vf.transcribed_note,
-      excerpt: String(vf.target_manuscript_excerpt || `[Visual crop ${vf.crop_id}]`).slice(0, 600)
+      excerpt: String(vf.target_manuscript_excerpt || '')
     });
   }
   for (const pr of bundle.paired_reviews || []) {
@@ -220,18 +222,18 @@ function collectSignals(bundle, vlmFindings = []) {
       channel: 'paired_review',
       color: 'text',
       polarity_hint: 'BLOCK',
-      comment: String(pr.review_text).slice(0, 1500),
-      excerpt: String(pr.lead_excerpt_context || `[Paired review ${pr.review_id}]`).slice(0, 600)
+      comment: String(pr.review_text),
+      excerpt: String(pr.lead_excerpt_context || '')
     });
   }
-  return signals;
+  return signals.filter(s => !isFormattingOnly(s.comment));
 }
 
 function buildDeltaPrompt(bundle, vlmFindings, reviewState, concepts = []) {
   const existing = {
-    stances: (reviewState.stances || []).map(s => ({ id: s.id, content: s.content })),
-    concepts: concepts.map(c => ({ id: c.id, content: c.content })),
-    criteria: (reviewState.cards || []).map(({ criterion: c }) => ({
+    stances: (reviewState.stances || []).filter(s => !isFormattingOnly(s)).map(s => ({ id: s.id, content: s.content })),
+    concepts: concepts.filter(c => !isFormattingOnly(c)).map(c => ({ id: c.id, content: c.content })),
+    criteria: (reviewState.cards || []).filter(c => !isFormattingOnly(c.criterion)).map(({ criterion: c }) => ({
       id: c.id,
       content: c.content,
       severity: c.severity,
@@ -254,13 +256,13 @@ function buildDeltaPrompt(bundle, vlmFindings, reviewState, concepts = []) {
     '</ADVISOR_HISTORICAL_SIGNALS>',
     '',
     'Rules:',
-    '1. Use action="supersede" with exact targetCriterionId when escalating a rule (e.g. SHOULD_RAISE -> MUST_BLOCK) or refining it with personal anchors.',
+    '1. Use action="supersede" and exact targetCriterionId only for an explicit change to the standard itself. Preserve the complete trigger and pass conditions.',
     '2. Use action="adopt" (targetCriterionId=null) for distinct new personal criteria.',
-    '3. Use action="exempt" when advisor markings waive an issue or praise a strength (verdict="PASS", exception=true/false).',
-    '4. Never emit MUST_BLOCK for isolated typo/formatting remarks or casual single-paper notes.',
+    '3. For examples of an existing rule use action="append", exact targetCriterionId and evidenceEpisode only. Use PASS for acceptance, PASS with exception=true for a waiver. Skip examples without a real excerpt and comment.',
+    '4. Exclude pure formatting preferences from criteria and examples. For mixed feedback extract only the scientific requirement, including panel roles, legend mappings, units, statistical scope and conflicts between text and figures. Never emit MUST_BLOCK for isolated typos or casual single-paper notes.',
     '5. draftCriterion must be declarative and model-agnostic; evidenceEpisode items must preserve verbatim manuscriptExcerpt.',
     '',
-    'Output format: [{"action":"supersede|adopt|exempt","targetCriterionId":null,"draftCriterion":{"content":"...","severity":"MUST_BLOCK|SHOULD_RAISE|TIER2_RADAR|IGNORE","triggerCondition":"...","passCondition":"...","groundedIn":[]},"evidenceEpisode":[{"manuscriptExcerpt":"...","reviewComment":"...","verdict":"BLOCK|PASS","exception":false,"paperMeta":{"doc_id":"...","page":1,"source_id":"..."}}]}]'
+    'Output format: [{"action":"supersede|adopt|append","targetCriterionId":null,"draftCriterion":{"content":"...","severity":"MUST_BLOCK|SHOULD_RAISE|TIER2_RADAR|IGNORE","triggerCondition":"...","passCondition":"...","groundedIn":[]},"evidenceEpisode":[{"manuscriptExcerpt":"...","reviewComment":"...","verdict":"BLOCK|PASS","exception":false,"paperMeta":{"doc_id":"...","page":1,"source_id":"..."}}]}]'
   ].join('\n');
 }
 
@@ -270,8 +272,8 @@ function parseDeltaProposals(raw, bundle, reviewState, concepts = []) {
   if (!Array.isArray(parsed)) return [];
 
   const activeCriteria = new Map((reviewState.cards || []).map(({ criterion }) => [criterion.id, criterion]));
-  const validStances = new Set((reviewState.stances || []).map(s => s.content));
-  const validConcepts = new Set(concepts.map(c => c.content));
+  const validStances = new Set((reviewState.stances || []).filter(s => !isFormattingOnly(s)).map(s => s.content));
+  const validConcepts = new Set(concepts.filter(c => !isFormattingOnly(c)).map(c => c.content));
 
   const searchable = [];
   for (const txt of Object.values(bundle.page_texts_index || {})) {
@@ -290,28 +292,18 @@ function parseDeltaProposals(raw, bundle, reviewState, concepts = []) {
 
   const drafts = [];
   for (const item of parsed) {
-    if (!item || typeof item !== 'object' || !item.draftCriterion || typeof item.draftCriterion !== 'object') continue;
-    const content = String(item.draftCriterion.content || '').trim();
-    if (!content) continue;
+    if (!item || typeof item !== 'object') continue;
 
     let action = String(item.action || 'adopt').trim().toLowerCase();
-    if (!ALLOWED_ACTIONS.has(action)) action = 'adopt';
-
+    if (!ALLOWED_ACTIONS.has(action)) continue;
+    const exempt = action === 'exempt';
     let targetCriterionId = item.targetCriterionId ? String(item.targetCriterionId).trim() : null;
+    if (isFormattingOnly(activeCriteria.get(targetCriterionId))) continue;
+    if (targetCriterionId && !['supersede','revise'].includes(action)) action = 'append';
+    if (action === 'append' && !activeCriteria.has(targetCriterionId)) continue;
     if (targetCriterionId && !activeCriteria.has(targetCriterionId)) {
       targetCriterionId = null;
-      if (action === 'supersede') action = 'adopt';
-    }
-    if (action === 'adopt') targetCriterionId = null;
-
-    let severity = String(item.draftCriterion.severity || 'SHOULD_RAISE').trim().toUpperCase();
-    if (!ALLOWED_SEVERITIES.has(severity)) severity = 'SHOULD_RAISE';
-
-    const grounds = [];
-    for (const g of item.draftCriterion.groundedIn || []) {
-      if (!g || typeof g !== 'object') continue;
-      if (g.nodeType === 'stance' && validStances.has(g.content)) grounds.push({ nodeType: 'stance', content: g.content });
-      else if (g.nodeType === 'concept' && validConcepts.has(g.content)) grounds.push({ nodeType: 'concept', content: g.content });
+      action = 'adopt';
     }
 
     const rawEps = Array.isArray(item.evidenceEpisode)
@@ -326,11 +318,11 @@ function parseDeltaProposals(raw, bundle, reviewState, concepts = []) {
       if (!ep || typeof ep !== 'object') continue;
       const excerpt = String(ep.manuscriptExcerpt || '').trim();
       const comment = String(ep.reviewComment || '').trim();
-      if (!excerpt || !comment) continue;
-      let verdict = String(ep.verdict || 'BLOCK').trim().toUpperCase();
+      if (!excerpt || !comment || isFormattingOnly(comment)) continue;
+      let verdict = String(ep.verdict || (exempt ? 'PASS' : '')).trim().toUpperCase();
       if (verdict === 'LGTM') verdict = 'PASS';
-      if (!['BLOCK', 'PASS'].includes(verdict)) verdict = 'BLOCK';
-      const exception = verdict === 'PASS' && Boolean(ep.exception);
+      if (!['BLOCK', 'PASS'].includes(verdict)) continue;
+      const exception = verdict === 'PASS' && ep.exception === true;
       const paperMeta = ep.paperMeta && typeof ep.paperMeta === 'object' ? ep.paperMeta : {};
       if (paperMeta.doc_id) docIds.add(String(paperMeta.doc_id));
       comments.push(comment);
@@ -339,6 +331,21 @@ function parseDeltaProposals(raw, bundle, reviewState, concepts = []) {
       episodes.push({ manuscriptExcerpt: excerpt, reviewComment: comment, verdict, exception, excerptVerified, paperMeta });
     }
     if (!episodes.length) continue;
+    if (action === 'append') {
+      drafts.push({ action, targetCriterionId, targetKey:targetKey(activeCriteria.get(targetCriterionId)), evidenceEpisode:episodes });
+      continue;
+    }
+    const content = String(item.draftCriterion?.content || '').trim();
+    if (!content || isFormattingOnly(item.draftCriterion)) continue;
+    let severity = String(item.draftCriterion.severity || 'SHOULD_RAISE').trim().toUpperCase();
+    if (!ALLOWED_SEVERITIES.has(severity)) severity = 'SHOULD_RAISE';
+
+    const grounds = [];
+    for (const g of item.draftCriterion.groundedIn || []) {
+      if (!g || typeof g !== 'object') continue;
+      if (g.nodeType === 'stance' && validStances.has(g.content)) grounds.push({ nodeType: 'stance', content: g.content });
+      else if (g.nodeType === 'concept' && validConcepts.has(g.content)) grounds.push({ nodeType: 'concept', content: g.content });
+    }
 
     const combined = `${comments.join(' ')} ${content}`;
     const typoOnly = TYPO_ONLY_RE.test(combined) && !METHODOLOGY_RE.test(combined);
@@ -352,6 +359,7 @@ function parseDeltaProposals(raw, bundle, reviewState, concepts = []) {
     drafts.push({
       action,
       targetCriterionId: targetCriterionId || undefined,
+      ...(targetCriterionId ? {targetKey:targetKey(activeCriteria.get(targetCriterionId))} : {}),
       draftCriterion: {
         content,
         severity,
@@ -443,7 +451,8 @@ async function auditPdf(inputPath, opts = {}) {
   }
   const pyBin = findIngestorPython(opts.pythonBin);
   const args = ['-m', 'advisor_pdf_ingest.cli', 'audit', resolvedInput];
-  if (Number.isFinite(opts.minFontPt) && opts.minFontPt > 0) {
+  if (opts.semanticOnly) args.push('--semantic-only');
+  else if (Number.isFinite(opts.minFontPt) && opts.minFontPt > 0) {
     args.push('--min-font-pt', String(opts.minFontPt));
   }
   if (Number.isInteger(opts.nearDupHamming) && opts.nearDupHamming >= 0) {
@@ -458,7 +467,10 @@ async function auditPdf(inputPath, opts = {}) {
     ].filter(Boolean).join(path.delimiter)
   };
   const { stdout } = await execFileAsync(pyBin, args, { env, windowsHide: true, maxBuffer: 16 * 1024 * 1024, timeout: opts.timeoutMs || 120000 });
-  return JSON.parse(stdout);
+  const result=JSON.parse(stdout);
+  if(!opts.semanticOnly)return result;
+  const {ok,pages,duplicate_figures,chapter_balance}=result;
+  return {ok,pages,duplicate_figures,chapter_balance};
 }
 
 module.exports = {

@@ -59,7 +59,7 @@ function clearBuiltInDemoPapers(dataDir) {
   const wsFile = path.join(dataDir, 'workspace', 'papers.json');
   if (!fs.existsSync(wsFile)) return 0;
   const papers = JSON.parse(fs.readFileSync(wsFile, 'utf8'));
-  const kept = papers.filter(p => Boolean(p.pdfPath));
+  const kept = papers.filter(p => p.lineageId || !require('./review_workspace').ReviewWorkspace.isDemoPaper(p));
   const removed = papers.length - kept.length;
   if (removed > 0) {
     const tmp = wsFile + '.tmp-' + Date.now();

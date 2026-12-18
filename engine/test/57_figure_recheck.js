@@ -11,27 +11,57 @@ const label={anchor,purpose:'figure-readability',status:'revise',issue:'Small le
   action:'Enlarge the key.',impact:'Identify the trajectories.'};
 const role={anchor,grouping:'Separate goals.',check:'Keep common connections in view.'};
 
-describe('Independent print-scale inspection',()=>{
-  it('uses a peer role comparison then the primary image, keeping both distinct purposes available',async()=>{
+describe('Independent scientific grouping review',()=>{
+  it('binds the requested purpose to the exact source and accepts structured panel readings',async()=>{
+    const out=await recheckFigures({...data(),callLlm:async({peer,prompt})=>{
+      if(peer)return JSON.stringify([{anchor,grouping:[{panel:'A',claim:'Setup'},{panel:'B',claim:'Transfer'}],
+        check:{separate_reason:'Different comparisons',keep_reason:'Common trial'}}]);
+      const {tasks}=JSON.parse(prompt.split('\n').at(-1));
+      assert.equal(tasks.length,1);
+      assert.equal(tasks[0].purpose,'figure-layout');
+      assert.ok(tasks[0].provisional.grouping.includes('Transfer'));
+      assert.ok(tasks[0].provisional.check.includes('Common trial'));
+      return JSON.stringify([{...layout,purpose:tasks[0].purpose}]);
+    }});
+    assert.equal(out.audit.status,'complete');
+    assert.equal(out.candidates.length,1);
+  });
+  it('rejects a caption used as a purpose and a conflicting structured role',async()=>{
+    const out=await recheckFigures({...data(),callLlm:async({peer})=>JSON.stringify(peer?
+      [{...role,grouping:[{panel:'A',claim:null}]}]:[{...layout,purpose:quote}])});
+    assert.equal(out.audit.status,'partial');
+    assert.equal(out.audit.observations[0].status,'unverified');
+    assert.equal(out.candidates.length,0);
+  });
+  it('retains a list of distinct claims and both sides of the grouping argument',async()=>{
+    const out=await recheckFigures({...data(),callLlm:async({peer})=>JSON.stringify(peer?
+      [{anchor,grouping:['Claim A','Claim B'],check:{separate:'different',together:'shared'}}]:[layout])});
+    assert.equal(out.audit.status,'complete');
+    assert.equal(out.audit.observations[0].role.grouping,'Claim A\nClaim B');
+    assert.ok(out.audit.observations[0].role.check.includes('shared'));
+  });
+  it('uses a peer role comparison then the primary image, excluding unsolicited print adjustments',async()=>{
     const calls=[];
-    const out=await recheckFigures({...data(),callLlm:async({stage,peer,images})=>{
+    const out=await recheckFigures({...data(),callLlm:async({stage,peer,images,prompt})=>{
+      assert.doesNotMatch(prompt,/readability|font size|lettering|resolution/iu);
+      assert.match(prompt,/figure-layout/);
       calls.push([stage,peer,images.map(i=>i.page)]);
       return JSON.stringify(peer?[role]:[layout,label]);
     }});
     assert.deepEqual(calls,[['figure-role-audit',true,[]],['figure-print-check',false,[2]]]);
     assert.equal(out.audit.status,'complete');
-    assert.deepEqual(out.candidates.map(c=>c.purpose),[layout.purpose,label.purpose]);
-    assert.equal(out.candidates[1].quote,quote);
-    assert.equal(out.candidates[1].visualEvidence[0].detail,label.evidence);
+    assert.deepEqual(out.candidates.map(c=>c.purpose),[layout.purpose]);
+    assert.equal(out.candidates[0].quote,quote);
+    assert.equal(out.candidates[0].visualEvidence[0].detail,layout.evidence);
     assert(!JSON.stringify(out).includes('hidden-raster'));
   });
   it('suppresses only previously covered purposes, never using the text-only judgment as evidence',async()=>{
-    const out=await recheckFigures({...data(),hits:[layout],callLlm:async({peer})=>{
+    const out=await recheckFigures({...data(),hits:[label],callLlm:async({peer})=>{
       if(peer)throw Error('private paper');
       return JSON.stringify([layout,label]);
     }});
     assert.equal(out.audit.status,'partial');assert(!JSON.stringify(out).includes('private paper'));
-    assert.deepEqual(out.candidates.map(c=>c.purpose),[label.purpose]);
+    assert.deepEqual(out.candidates.map(c=>c.purpose),[layout.purpose]);
     const failed=await recheckFigures({...data(),callLlm:async({peer})=>{
       if(peer)return JSON.stringify([role]);
       throw Error('unsupported');
@@ -44,9 +74,9 @@ describe('Independent print-scale inspection',()=>{
       assert.equal(out.candidates.length,0);
     }
   });
-  it('makes no calls when both purposes were addressed or the source is unavailable',async()=>{
+  it('makes no calls when scientific grouping was addressed or the source is unavailable',async()=>{
     let calls=0;
-    for(const overrides of [{hits:[layout,label]},{manuscript:{}},{getImage:null}]){
+    for(const overrides of [{hits:[layout]},{manuscript:{}},{getImage:null}]){
       const out=await recheckFigures({...data(),...overrides,callLlm:async()=>{calls++;return '[]';}});
       assert.equal(out.audit.status,'skipped');
     }

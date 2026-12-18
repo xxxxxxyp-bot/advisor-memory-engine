@@ -2,7 +2,7 @@
 
 > **Machine-Readable Architecture & Operations Dossier**: Read **[`OnlyForAI.md`](OnlyForAI.md)** first for full agent provenance, invariants, and all tool/HTTP specs.
 
-Version **1.6.0** ships Edition 13 of the manuscript review workflow. The seven optional domain packs are listed in the [pack catalog](packs/README.md).
+Version **1.7.0** ships Edition 14 with local format checks and optional [project-scoped mentor memory](docs/edition14-memory.md). Run `npm run build:rust` from the package root to build local Rust helpers. Leave mentorId and projectId unset to retain an existing unscoped archive. The seven optional domain packs are listed in the [pack catalog](packs/README.md).
 
 ---
 

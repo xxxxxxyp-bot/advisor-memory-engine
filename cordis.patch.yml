@@ -6,6 +6,11 @@
         budgetTokens: 0
         reasoningEffort: 'off'
         enabled: true
+        # Set both on a trusted local host for an isolated Edition 14 archive.
+        # publicPack is an optional bundled pack ID, never a filesystem path.
+        mentorId: ''
+        projectId: ''
+        publicPack: ''
         provider: ''
         model: ''
         # auto pairs deepseek-v4.1-flash-1017 with qwen3.8-flash, in either direction.
@@ -15,6 +20,10 @@
         peerProvider: ''
         recallAllActive: true
         reviewTopK: 6
+        # Rank just the rules, then load complete evidence for selected rules.
+        criterionFirst: false
+        # Local BM25 worker built with npm run build:rust. JS fallback is automatic.
+        rustRank: false
         reviewMode: false
         # Desktop admits rendered pages through its attachment store. Set false for text-only review.
         visualReview: true

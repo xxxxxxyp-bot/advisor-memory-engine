@@ -1,6 +1,6 @@
 {
   "name": "advisor-memory-engine",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Advisor-Memory-Engine · 学术审稿与导师人格记忆",
   "keywords": [
     "dsh-plugin",
@@ -21,6 +21,9 @@
   },
   "files": [
     "lib",
+    "native/retrieval/Cargo.toml",
+    "native/retrieval/Cargo.lock",
+    "native/retrieval/src/**/*.rs",
     "engine/package.json",
     "engine/README.md",
     "engine/data/writing-*.jsonl",
@@ -29,6 +32,7 @@
     "engine/src/*.js",
     "engine/src/*.py",
     "engine/test/*.js",
+    "engine/test/test_lint_extract.py",
     "engine/tools/*.js",
     "installer",
     "bin",
@@ -62,6 +66,8 @@
     "check": "node installer/install.mjs --check",
     "uninstall": "node installer/install.mjs --uninstall",
     "test": "node engine/test/run.js",
+    "build:rust": "cargo build --manifest-path native/retrieval/Cargo.toml --locked --release --bins",
+    "test:rust": "npm run build:rust && cargo test --manifest-path native/retrieval/Cargo.toml --locked --release && node --test engine/test/native-rank.test.js engine/test/mentor-native.test.js engine/test/table-native.test.js engine/test/context-native.test.js engine/test/purpose-native.test.js engine/test/proof-native.test.js engine/test/parts-native.test.js engine/test/search-native.test.js engine/test/focus-native.test.js engine/test/linter-native.test.js",
     "setup:advisor": "node bin/setup-advisor.mjs",
     "doctor": "node bin/setup-advisor.mjs --doctor",
     "postinstall": "node bin/setup-advisor.mjs --postinstall",

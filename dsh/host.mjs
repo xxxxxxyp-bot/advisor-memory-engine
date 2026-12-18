@@ -170,7 +170,7 @@ function peerError(code) {
 
 // DSH 0.2.1 projects images to text placeholders on text-only routes. Bind both
 // capability and peer identity checks to the actual one-shot adapter generation.
-async function reviewPrepared(ctx, options, images, timeoutMs, peer) {
+async function reviewPrepared(ctx, options, images, timeoutMs, peer, check) {
   const pages = images.map(image => image.page).join(', ');
   let content = images.length ? undefined : options.messages[0].content;
   async function dispatch(llm, {messages, signal, ...selection}) {
@@ -201,6 +201,7 @@ async function reviewPrepared(ctx, options, images, timeoutMs, peer) {
         throw Object.assign(Error('DSH 未保留全部页面图片'), {code:'VISUAL_ATTACHMENTS_INCOMPLETE'});
     }
     const incompleteCode = peer ? 'PEER_STREAM_INCOMPLETE' : 'VISUAL_STREAM_INCOMPLETE';
+    check?.();
     return collectStream(prepared, {...prepared.config, signal, messages:[{role:'user',content}]}, {incompleteCode});
   }
   try {
@@ -227,7 +228,7 @@ async function reviewPrepared(ctx, options, images, timeoutMs, peer) {
 export function makeIngestLlmCaller(ctx, config, {manuscriptReview=false, selectionSnapshot}={}) {
   const current = () => selectionSnapshot ?? ctx.get?.('agentDefaultModel')?.currentSelection?.();
   const peerForReview = primary => manuscriptReview ? peerFor(primary, config.peerModel) : '';
-  const call = async ({prompt, images = [], peer=false, stage}) => {
+  const call = async ({prompt, images = [], peer=false, stage, check}) => {
     const selection = current();
     const primary = config.model || selection?.model;
     const model = peer ? peerForReview(primary) : primary;
@@ -240,16 +241,18 @@ export function makeIngestLlmCaller(ctx, config, {manuscriptReview=false, select
     if (config.reasoningEffort) options.reasoningEffort = config.reasoningEffort;
     if (peer || (manuscriptReview && images.length)) {
       if (images.length && !config.visualReview) throw Error('视觉审阅已关闭，请使用纯文字审稿路径');
-      return reviewPrepared(ctx, options, images, config.taskTimeoutMs, peer);
+      return reviewPrepared(ctx, options, images, config.taskTimeoutMs, peer, stage?.startsWith('mentor-') ? check : undefined);
     }
 
     // Historical annotation ingestion also serves older inline-image adapters.
     const llm = ctx.get('llm');
-    const writing = manuscriptReview && stage?.startsWith('writing-');
+    const writing = manuscriptReview && (stage?.startsWith('writing-') || stage?.startsWith('mentor-'));
     const timeout = writing ? config.taskTimeoutMs : manuscriptReview ? undefined : Math.max(config.taskTimeoutMs, 240000);
     const request = {...selection, ...options};
-    if (writing) return extractWithDeadline(llm, options, timeout,
-      (llm, request) => collectStream(llm, request, {incompleteCode:'WRITING_STREAM_INCOMPLETE'}));
+    if (writing) return extractWithDeadline(llm, options, timeout, (llm, request) => {
+      if (stage.startsWith('mentor-')) check();
+      return collectStream(llm, request, {incompleteCode:'WRITING_STREAM_INCOMPLETE'});
+    });
     if (!images.length) return extractWithDeadline(llm, request, timeout);
     const inline = images.map(({data, mimeType}) => ({type:'image', data, mimeType}));
     try {
@@ -262,6 +265,10 @@ export function makeIngestLlmCaller(ctx, config, {manuscriptReview=false, select
   };
   Object.defineProperties(call, {
     model:{get:() => config.model || current()?.model || ''},
+    modelKey:{get:() => {
+      const provider=config.provider || current()?.provider;
+      return provider && call.model ? provider+'/'+call.model : '';
+    }},
     peerModel:{get:() => peerForReview(call.model)}
   });
   // Capture one selection for the whole review, including all peer checks.
@@ -279,12 +286,18 @@ export function makeIngestLlmCaller(ctx, config, {manuscriptReview=false, select
 export function apply(ctx, rawConfig) {
   const config = resolveConfig(rawConfig);
   if (!config.enabled) return;
-  const store = storage.Store.open(resolveArchiveDir(config));
+  const scoped=config.mentorId || config.projectId || config.publicPack;
+  const ws=workspace.ReviewWorkspace.open(resolveArchiveDir(config),scoped ?
+    {mentorId:config.mentorId,projectId:config.projectId,publicPack:config.publicPack} : {});
+  const store = storage.Store.open(ws.root);
   const semantic = !config.recallAllActive && Boolean(process.env.MEM_BASE_URL && process.env.MEM_EMBED_MODEL);
   const provider = semantic
     ? core.providers.openai({baseUrl:process.env.MEM_BASE_URL, embedModel:process.env.MEM_EMBED_MODEL,
         apiKey:process.env.MEM_API_KEY}) : core.providers.offline();
-  const engine = new core.MemoryEngine({store, provider, retrieval:{recallAllActive:!semantic, reviewTopK:config.reviewTopK}});
+  const lexicalOptions = {recallAllActive:true, reviewTopK:config.reviewTopK, criterionFirst:config.criterionFirst};
+  const engine = new core.MemoryEngine({store, provider, retrieval:{
+    ...lexicalOptions, recallAllActive:!semantic, rustRank:config.rustRank || undefined
+  }});
   function log(event, fields = {}) {
     if (!config.debugLog) return;
     try {
@@ -314,20 +327,27 @@ export function apply(ctx, rawConfig) {
   function install(agent) {
     if (prompts.has(agent.id)) return;
     prompts.set(agent.id, agent.ctx.inject(['systemPrompt'], scope => {
+      const asyncRecall = semantic || (engine.nativeRanker && typeof scope.on === 'function');
+      // Keep the synchronous hook for older hosts and turns needing no scoring.
+      const useAssembly = () => semantic || (asyncRecall && config.reviewTopK > 0 &&
+        store.nodes.size > config.reviewTopK && turns.get(agent.id)?.query);
       scope.systemPrompt.section({name:'advisor:memory', order:100, interpolate:false,
-        text:() => !semantic ? cached(agent.id, () => format(retrieval.reviewCards(
+        text:() => !useAssembly() ? cached(agent.id, () => format(retrieval.reviewCards(
           store,
           turns.get(agent.id)?.query || '',
-          {recallAllActive:true, reviewTopK:config.reviewTopK}
+          lexicalOptions
         ))) : ''});
-      if (semantic) scope.on('system-prompt/assemble', async (_assembly, context, next) => {
+      if (asyncRecall) scope.on('system-prompt/assemble', async (_assembly, context, next) => {
         const assembly = await next();
-        if (context.scope?.id && context.scope.id !== agent.id) return assembly;
+        if (!useAssembly() || (context?.scope?.id && context.scope.id !== agent.id)) return assembly;
         const section = assembly.sections.find(s => s.name === 'advisor:memory');
-        if (section) section.text = await cached(agent.id, () => engine.recallReview(turns.get(agent.id)?.query, {reviewTopK:config.reviewTopK})
+        const query = turns.get(agent.id)?.query || '';
+        if (section) section.text = await cached(agent.id, () => engine.recallReview(query)
           .then(format).catch(() => {
-            log('semantic_recall_failed');
-            return format(retrieval.reviewCards(store));
+            log(semantic ? 'semantic_recall_failed' : 'native_recall_failed');
+            const review = config.criterionFirst && config.reviewTopK > 0
+              ? retrieval.reviewCards(store, query, lexicalOptions) : retrieval.reviewCards(store);
+            return format(review);
           }));
         return assembly;
       });
@@ -370,14 +390,15 @@ export function apply(ctx, rawConfig) {
       const provider = config.provider || selection?.provider;
       const model = config.model || selection?.model;
       if (!provider || !model) throw Error('无法获取当前模型，未抽取审稿反馈');
-      const criteria = retrieval.reviewCards(store).cards.map(({criterion:c}) => ({
+      const targets = retrieval.activeReviewCriteria(store);
+      const criteria = targets.map(c => ({
         id:c.id, content:c.content, severity:c.severity, triggerCondition:c.triggerCondition, passCondition:c.passCondition
       }));
       const options = {...(selection || {}), provider, model, system:extraction.reviewProposalPrompt,
         messages:[{role:'user',content:[{type:'text',text:JSON.stringify({criteria,messages})}]}]};
       if (config.reasoningEffort) options.reasoningEffort = config.reasoningEffort;
       const raw = await extractWithDeadline(ctx.get('llm'), options, config.taskTimeoutMs);
-      const drafts = extraction.parseReviewProposals(raw, messages);
+      const drafts = extraction.parseReviewProposals(raw, messages, targets);
       let saved = 0;
       for (const draft of drafts) {
         try {
@@ -406,11 +427,16 @@ export function apply(ctx, rawConfig) {
       query:{type:'string'},
       topK:{type:'number', description:'可选：最多返回前 K 条最相关判据（默认使用 reviewTopK，传 0 返回全部）'}
     }, ['query'], a => engine.recallReview(a.query, a.topK !== undefined ? {reviewTopK:a.topK} : {})],
-    advisor_propose: [{action:{type:'string'},targetCriterionId:{type:'string'},draftCriterion:{type:'object',
+    advisor_propose: [{action:{type:'string',description:'已有判据补案例用 append，须提供 targetCriterionId 和 evidenceEpisode。明确改版用 revise，新标准用 adopt，均需 draftCriterion。'},
+      targetCriterionId:{type:'string'},draftCriterion:{type:'object',
         properties:{content:{type:'string'},severity:{type:'string',enum:['MUST_BLOCK','SHOULD_RAISE','TIER2_RADAR','IGNORE']},
           triggerCondition:{type:'string'},passCondition:{type:'string'},groundedIn:{type:'array',items:{type:'object'}}},
         required:['content','severity']},
-      evidenceEpisode:{oneOf:[{type:'object'},{type:'array',items:{type:'object'}}]}}, ['action','draftCriterion'], a => engine.proposeEvolution(a)],
+      evidenceEpisode:{oneOf:[{type:'object'},{type:'array',items:{type:'object'}}]}}, ['action'], a => {
+      if (a.targetCriterionId && String(a.action).trim().toLowerCase() === 'adopt')
+        throw Error('已有标准补例请使用 append，明确改版请使用 revise。');
+      return engine.proposeEvolution(a);
+    }],
     advisor_decide_proposal: [{id:{type:'string'}, approve:{type:'boolean'}}, ['id','approve'], a => {
       if (typeof a.approve !== 'boolean') throw Error('approve must be boolean');
       if (!a.approve) return engine.rejectProposal(a.id);
@@ -436,7 +462,7 @@ export function apply(ctx, rawConfig) {
     advisor_discover_history: [{
       rootPath: { type: 'string', description: '要自动扫描的历史文件夹路径（如 ~/Desktop/HistoricalReviews）' },
       maxFiles: { type: 'integer', description: '最多扫描文件数（默认 80）' }
-    }, ['rootPath'], a => pdfIngest.discoverHistoricalFiles(a.rootPath, { maxFiles: a.maxFiles })],
+    }, ['rootPath'], a => pdfIngest.discoverHistoricalFiles(ws.externalInput(a.rootPath), { maxFiles: a.maxFiles })],
     advisor_ingest_pdf: [{
       inputPath: { type: 'string', description: '含批注 PDF 文件或目录的绝对路径（或使用 inputPaths）' },
       inputPaths: { type: 'array', items: { type: 'string' }, description: '由 advisor_discover_history 自动筛选出的一组历史批注 PDF 路径列表' },
@@ -447,14 +473,14 @@ export function apply(ctx, rawConfig) {
       maxCropsPerDoc: { type: 'integer', description: '每篇 PDF 最多裁切视觉区域数（默认 30，适配长篇博士论文）' },
       dryRun: { type: 'boolean', description: '仅生成草案预览而不写入 proposals 队列' }
     }, [], a => pdfIngest.ingestAnnotatedPdfs({
-      inputPath: a.inputPath,
-      inputPaths: a.inputPaths,
+      inputPath: ws.externalInput(a.inputPath),
+      inputPaths: a.inputPaths?.map(file=>ws.externalInput(file)),
       store,
       engine,
       callLlm: makeIngestLlmCaller(ctx, config),
       opts: {
-        cleanPdf: a.cleanPdf,
-        reviewText: a.reviewText,
+        cleanPdf: ws.externalInput(a.cleanPdf),
+        reviewText: ws.externalInput(a.reviewText),
         detectFlattened: a.detectFlattened !== false,
         privacyMode: a.privacyMode || 'standard',
         maxCropsPerDoc: a.maxCropsPerDoc,
@@ -463,18 +489,16 @@ export function apply(ctx, rawConfig) {
     })],
     advisor_audit_pdf: [{
       inputPath: { type: 'string', description: '待审 PDF 文件的绝对路径' },
-      minFontPt: { type: 'number', description: '最小矢量字体警戒阈值（pt，默认 7.2）' },
       nearDupHamming: { type: 'integer', description: '跨页近似图 dHash 汉明距离阈值（默认 6）' }
-    }, ['inputPath'], a => pdfIngest.auditPdf(a.inputPath, {
-      minFontPt: a.minFontPt,
+    }, ['inputPath'], a => pdfIngest.auditPdf(ws.externalInput(a.inputPath), {
+      semanticOnly: true,
       nearDupHamming: a.nearDupHamming
     })],
     advisor_export_pdf: [{
       paperId: { type: 'string', description: '审阅工作区论文 ID（可选，未传则按标题或最近已确认论文匹配）' },
       title: { type: 'string', description: '论文标题关键词（可选）' },
-      outputPath: { type: 'string', description: '导出 PDF 的绝对保存路径（可选，默认保存至 ~/Downloads）' }
+      outputPath: { type: 'string', description: '导出 PDF 的绝对保存路径（可选，项目模式默认保存到本项目 exports，旧档案默认到 ~/Downloads）' }
     }, [], async a => {
-      const ws = workspace.ReviewWorkspace.open(store.dir);
       const paper = ws.findPaperForExport({ paperId: a.paperId, title: a.title });
       return ws.exportAnnotatedPdf(paper.id, { saveToDisk: true, outputPath: a.outputPath });
     }]
@@ -486,15 +510,15 @@ export function apply(ctx, rawConfig) {
         advisor_install_pack:'在 DSH 对话中实时加载或部分筛选引入领域包/锚点子集、清空示例论文或初始化空库与 Python 环境',
         advisor_discover_history:'离线递归扫描用户指定历史文件夹，自动识别并筛选含批注 PDF 与历史审稿文本（跳过纯空白论文）',
         advisor_recall:'召回导师判据及正反证据',
-        advisor_propose:'提交待审规则修订',
+        advisor_propose:'提交待审案例、判据新增或修订提案',
         advisor_decide_proposal:'按导师明确决定审批提案',
         advisor_ingest_pdf:'从 Mac 批注 PDF（单文件、目录或自动筛选列表 inputPaths + 配套文本）导入导师个人审稿偏好提案',
-        advisor_audit_pdf:'审稿前对论文 PDF 执行跨页图查重、矢量小字号、多子图密度与章节篇幅自检',
+        advisor_audit_pdf:'提供 PDF 跨页复用插图与章节结构线索。结合正文核查图表含义和复用理由。',
         advisor_export_pdf:'导师逐条审核完成后，仅将批准的建议和已保存的手工意见导出为 PDF。不得替导师批准或绕过待审队列。'
       }[name],parameters:{type:'object',properties,required},output:{schema:{type:"object"},render:(_args,value) => [{type:"text",text:name === 'advisor_recall' ? retrieval.renderCards(value) : JSON.stringify(value)}]},execute}));
   });
   ctx.inject(['webServer'], scope => {
-    for (const route of viewerRoutes(store,engine,()=>renderCache.clear(),{callLlm:makeIngestLlmCaller(ctx, config, {manuscriptReview:true})}))
+    for (const route of viewerRoutes(store,engine,()=>renderCache.clear(),{ws,callLlm:makeIngestLlmCaller(ctx, config, {manuscriptReview:true})}))
       scope.effect(()=>scope.webServer.register(route));
   });
 }

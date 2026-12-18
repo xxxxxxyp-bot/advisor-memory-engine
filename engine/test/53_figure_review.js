@@ -25,12 +25,14 @@ const reuse={verdict:'reuse',firstDetail:'Red arrows between squares and a trian
   issue:'The schematic repeats.',action:'Cross-reference the earlier schematic and label changes.',impact:'Clarifies what is new.'};
 
 describe('Visual organization and cross-section artwork checks',()=>{
-  it('distinguishes split and readability decisions and checks nominated duplicates on both images',async()=>{
+  it('checks scientific grouping and reuse on both images while ignoring unsolicited lettering edits',async()=>{
     const calls=[];
     const callLlm=async({stage,peer,prompt,images})=>{
       calls.push(stage);assert.equal(peer,true);
+      assert.doesNotMatch(prompt,/readability|font size|lettering|resolution|Faint callouts/iu);
       if(stage==='figure-read'){
         assert.equal(images.length,1);
+        assert.match(prompt,/independent questions/);
         const p=images[0].page;
         const row=observed(p);
         return JSON.stringify([p===1?row:{...row,layout:null,readability:null}]);
@@ -41,6 +43,7 @@ describe('Visual organization and cross-section artwork checks',()=>{
         return JSON.stringify([{first:'p3#0',second:'p1#0'},{first:'p1#0',second:'p3#0'}]);
       }
       assert.equal(stage,'figure-compare');
+      assert.match(prompt,/both contexts/);
       assert.deepEqual(images.map(i=>i.page),[1,3]);
       return JSON.stringify(reuse);
     };
@@ -49,10 +52,11 @@ describe('Visual organization and cross-section artwork checks',()=>{
     assert.deepEqual(audit.pages.map(p=>p.status),['reviewed','no-caption','reviewed']);
     assert.equal(audit.status,'complete');
     assert.equal(audit.observations.length,2);
-    assert.deepEqual(candidates.map(c=>c.purpose),['figure-layout','figure-readability','figure-duplication']);
-    const [a,b,c]=candidates;
+    assert.deepEqual(candidates.map(c=>c.purpose),['figure-layout','figure-duplication']);
+    const [a,c]=candidates;
     assert.equal(a.quote,pages[0].textBlocks[0].text);
-    assert.equal(b.visualEvidence[0].detail,lettering.evidence);
+    assert.equal(a.visualEvidence[0].detail,edit.evidence);
+    assert.doesNotMatch(JSON.stringify({audit,candidates}),/Faint callouts|Enlarge the signal/);
     assert.equal(c.anchor,'p3#0');assert.deepEqual(c.refs,['p3#0','p1#0']);
     assert.deepEqual(c.visualEvidence.map(v=>v.page),[1,3]);
     assert(!JSON.stringify({candidates,audit}).includes('no-logging'));
@@ -106,6 +110,7 @@ describe('Visual organization and cross-section artwork checks',()=>{
     const {audit,candidates}=await reviewFigures({...data,callLlm});
     assert.equal(peak,3);
     assert.equal(audit.status,'partial');assert.equal(audit.pages[2].error,'timeout');
-    assert.deepEqual(candidates.map(c=>c.anchor),['p1#0','p2#0','p4#0','p5#0']);
+    assert.deepEqual(candidates,[]);
+    assert.deepEqual(audit.observations.map(c=>c.anchor),['p1#0','p2#0','p4#0','p5#0']);
   });
 });

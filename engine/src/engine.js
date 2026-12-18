@@ -19,6 +19,7 @@
 
 const path = require('path');
 const review = require('./review');
+const { isFormattingOnly } = require('./review_scope');
 const crypto = require('crypto');
 
 const { Store } = require('./store');
@@ -27,7 +28,8 @@ const {
   extractFacts, conceptualize, extractEntityRelations, extractEventRelations,
   normalizeEventText, formatConversation, buildPersonaSection
 } = require('./extract');
-const { retrieve, DEFAULTS: RETRIEVAL_DEFAULTS } = require('./retrieve');
+const { retrieve, activeReviewHeaders, criterionFirstEnabled, prepareNativeScores, DEFAULTS: RETRIEVAL_DEFAULTS } = require('./retrieve');
+const { createNativeRanker } = require('./native_rank');
 const { maintain, DEFAULTS: DECAY_DEFAULTS } = require('./decay');
 const providers = require('./providers');
 const { TEMPLATES, fill } = require('./prompts');
@@ -47,6 +49,7 @@ class MemoryEngine {
     this.provider = opts.provider;
     this.persona = { personaName: '助手', genderTerm: '你', ...(opts.persona || {}) };
     this.retrieval = { ...RETRIEVAL_DEFAULTS, ...(opts.retrieval || {}) };
+    this.nativeRanker = createNativeRanker(this.retrieval.rustRank);
     this.decay = { ...DECAY_DEFAULTS, ...(opts.decay || {}) };
     this.extraction = {
       enableDynamicConcept: true,
@@ -401,29 +404,34 @@ class MemoryEngine {
    */
   async observeReview(messages, source) {
     const {reviewProposalPrompt, parseReviewProposals} = require('./extract');
-    const {reviewCards} = require('./retrieve');
-    const criteria = reviewCards(this.store).cards.map(c => c.criterion);
+    const {activeReviewCriteria} = require('./retrieve');
+    const criteria = activeReviewCriteria(this.store);
     const raw = await this.provider.chat([{role:'system', content:reviewProposalPrompt},
       {role:'user', content:JSON.stringify({criteria,messages})}]);
-    return parseReviewProposals(raw, messages).map(draft => this.proposeEvolution({...draft,source}));
+    return parseReviewProposals(raw, messages, criteria).map(draft => this.proposeEvolution({...draft,source}));
   }
 
   proposeEvolution(input) { return review.propose(this.store, input); }
-  listProposals() { return Array.from(this.store.proposals.values()); }
+  listProposals() { return Array.from(this.store.proposals.values(), p => review.proposalView(this.store, p)); }
   approveProposal(id) {
     const proposal = review.decide(this.store, id, true);
     if (!this.retrieval.recallAllActive) this.prepareReviewVectors().catch(() => this.logger('review_embed_failed', {}));
     return proposal;
   }
 
-  prepareReviewVectors() {
-    const providerKey = this.provider.embeddingKey || this.provider.name;
+  prepareReviewVectors(opts = this.retrieval) {
+    const criterionOnly = criterionFirstEnabled(opts);
+    const provider = this.provider.embeddingKey || this.provider.name;
+    const providerKey = criterionOnly ? 'criterion:' + provider : provider;
     const update = async () => {
-      const missing = this.store.allNodes().filter(n => ['criterion','stance','episode','concept'].includes(n.nodeType) &&
+      const candidates = criterionOnly
+        ? activeReviewHeaders(this.store, true).criteria : this.store.allNodes();
+      const missing = candidates.filter(n => ['criterion','stance','episode','concept'].includes(n.nodeType) &&
+        !isFormattingOnly(n.nodeType === 'episode' ? n.reviewComment : n) &&
         (!n.reviewVector?.length || n.reviewProvider !== providerKey));
       for (let i = 0; i < missing.length; i += 32) {
         const batch = missing.slice(i, i + 32);
-        const vectors = await this.provider.embed(batch.map(n => [n.content,n.triggerCondition,n.passCondition,n.reviewComment]
+        const vectors = await this.provider.embed(batch.map(n => [n.content,n.triggerCondition,n.passCondition,criterionOnly ? null : n.reviewComment]
           .filter(Boolean).join('\n')));
         batch.forEach((n,j) => this.store.updateNode(n.id, {reviewVector:Array.from(normalize(vectors[j])), reviewProvider:providerKey}));
       }
@@ -436,21 +444,31 @@ class MemoryEngine {
   async recallReview(query, opts = {}) {
     const {reviewCards} = require('./retrieve');
     const mergedOpts = {...this.retrieval, ...opts};
-    if (!query) return reviewCards(this.store, '', mergedOpts);
-    if (mergedOpts.recallAllActive !== false) {
-      return reviewCards(this.store, query, mergedOpts);
+    if (!String(query || '').trim()) return reviewCards(this.store, '', mergedOpts);
+    if (mergedOpts.recallAllActive === false) {
+      try {
+        await this.prepareReviewVectors(mergedOpts);
+        const [v] = await this.provider.embed([query]);
+        mergedOpts.queryVector = normalize(v);
+      } catch (error) {
+        if (!criterionFirstEnabled(mergedOpts)) throw error;
+        this.logger('criterion_embed_fallback', {});
+        mergedOpts.recallAllActive = true;
+        mergedOpts.queryVector = null;
+      }
     }
-    await this.prepareReviewVectors();
-    const [v] = await this.provider.embed([query]);
-    return reviewCards(this.store, query, {...mergedOpts, queryVector:normalize(v)});
+    const prepared = this.nativeRanker && await prepareNativeScores(
+      this.store, query, mergedOpts, this.nativeRanker, this.logger);
+    return reviewCards(this.store, query, mergedOpts, prepared);
   }
   rejectProposal(id) { return review.decide(this.store, id, false); }
 
   async recall(query, opts = {}) {
     const text = String(query || '').trim();
     const allActive = opts.recallAllActive ?? this.retrieval.recallAllActive;
+    const cfg = { ...this.retrieval, ...opts, query: text };
     if (!text) {
-      if (allActive) {
+      if (allActive || criterionFirstEnabled(cfg)) {
         const reviewOnly = retrieve(this.store, [], {...this.retrieval, ...opts, query:''});
         if (reviewOnly.items.length) return reviewOnly;
       }
@@ -463,15 +481,31 @@ class MemoryEngine {
         const [v] = await this.provider.embed([text]);
         queryVec = normalize(v);
       } catch (error) {
-        if (!allActive || !this.store.allNodes().some(n => n.nodeType === 'stance' ||
-            (n.nodeType === 'criterion' && n.status === 'active'))) throw error;
-        this.logger('legacy_recall_embed_failed', {});
+        if (criterionFirstEnabled(cfg)) {
+          cfg.recallAllActive = true;
+          this.logger('criterion_embed_fallback', {});
+        } else {
+          if (!allActive || !this.store.allNodes().some(n => n.nodeType === 'stance' ||
+              (n.nodeType === 'criterion' && n.status === 'active'))) throw error;
+          this.logger('legacy_recall_embed_failed', {});
+        }
       }
     }
     queryVec ??= [];
 
-    if (!allActive) await this.prepareReviewVectors();
-    const result = retrieve(this.store, queryVec, { ...this.retrieval, ...opts, query: text });
+    if (cfg.recallAllActive === false) {
+      try { await this.prepareReviewVectors(cfg); }
+      catch (error) {
+        if (!criterionFirstEnabled(cfg)) throw error;
+        cfg.recallAllActive = true;
+        queryVec = [];
+        this.logger('criterion_embed_fallback', {});
+      }
+    }
+    cfg.queryVector = queryVec;
+    const prepared = this.nativeRanker && await prepareNativeScores(
+      this.store, text, cfg, this.nativeRanker, this.logger);
+    const result = retrieve(this.store, queryVec, cfg, prepared);
     // 被召回的记忆算「用过」，刷新 lastUsedAt —— 热记忆因此更不容易被裁掉
     const now = Date.now();
     for (const it of result.items) this.store.updateNode(it.node.id, { lastUsedAt: now });
@@ -718,6 +752,7 @@ class MemoryEngine {
 
   /** 关掉前把缓冲刷完。 */
   async close() {
+    this.nativeRanker?.close();
     await this.flush();
     await this.reviewEmbeddings;
     this.store.saveMeta();

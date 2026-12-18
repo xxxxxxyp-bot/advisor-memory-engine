@@ -5,6 +5,12 @@ const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const exec = require('node:util').promisify(require('node:child_process').execFile);
 const {reviewManuscript} = require('./global_review');
+const {session,reviewPlan} = require('./mentor_session');
+const {pendingHits} = require('./mentor_review');
+const {MentorMemory,identity,decision,replace} = require('./mentor_memory');
+const {Store}=require('./store');
+const {targetKey}=require('./review');
+const {isFormattingOnly}=require('./review_scope');
 const {writingRule}=require('./writing_memory');
 const retrieval = require('./retrieve');
 const pdfIngest = require('./pdf_ingest');
@@ -137,25 +143,149 @@ function protectSource(dir,dest){
 
 class ReviewWorkspace {
   static open(dir, options) { return new ReviewWorkspace(dir,options); }
-  constructor(dir,{seed=false}={}) { this.dir=path.join(dir,'workspace'); this.file=path.join(this.dir,'papers.json'); this.seed=seed && !fs.existsSync(path.join(dir,'.no-workspace-seed')); }
+  constructor(dir,options={}) {
+    const principal=identity(dir,options);
+    this.archive=path.resolve(dir);
+    if (!principal && fs.existsSync(path.join(dir,'workspace','mentor-events.jsonl')))
+      throw Error('Use the parent archive with the bound mentor and project');
+    this.root=principal?.root??dir;
+    this.dir=path.join(this.root,'workspace');
+    this.file=path.join(this.dir,'papers.json');
+    this.seed=options.seed && !fs.existsSync(path.join(this.root,'.no-workspace-seed'));
+    if (principal) {
+      this.memory=new MentorMemory(this.dir,principal.scope,options.rustMemory??true);
+      if (options.publicPack) {
+        const pack=require('../../packs/registry.json').packs.find(p=>p.id===options.publicPack);
+        if (!pack) throw Error('Unknown public pack');
+        this.publicStore=Store.open(path.join(__dirname,'../..',pack.path));
+      }
+    }
+  }
+  locked(fn) {return this.memory?this.memory.exclusive(fn):fn();}
+  externalInput(file) {
+    if(!file || !this.memory)return file;
+    const archive=fs.realpathSync(this.archive);
+    const input=fs.realpathSync(file);
+    if(input===archive || input.startsWith(archive+path.sep) || archive.startsWith(input+path.sep) || input===path.parse(input).root)
+      throw Error('Choose an input outside the managed archive');
+    return file;
+  }
   write(all) {
+    if (this.memory) return replace(this.file,JSON.stringify(all));
     const tmp=this.file+'.'+randomUUID();
     fs.writeFileSync(tmp,JSON.stringify(all),{mode:0o600}); fs.renameSync(tmp,this.file);
   }
   ensureSeeded() {
+    if(this.memory && !this.memory.locked) return this.locked(()=>this.ensureSeeded());
     if (!fs.existsSync(this.file)) {
-      fs.mkdirSync(this.dir,{recursive:true,mode:0o700}); this.write(this.seed?titles.map(demo):[]);
+      fs.mkdirSync(this.dir,{recursive:true,mode:0o700});
+      const papers=this.seed?titles.map(demo):[];
+      if(this.memory) for(const p of papers) Object.assign(p,{lineageId:p.id,stage:'draft'});
+      this.write(papers);
     }
-    return JSON.parse(fs.readFileSync(this.file,'utf8'));
+    const all=JSON.parse(fs.readFileSync(this.file,'utf8'));
+    if(this.memory) this.flush(all);
+    return all;
+  }
+  // The paper and its pending events share one atomic snapshot. Reopening
+  // retries a failed log commit with the original event IDs, once only.
+  flush(all) {
+    const pending=all.flatMap(p=>p.pendingEvents||[]);
+    if(!pending.length)return;
+    this.memory.commit(pending);
+    for(const p of all)delete p.pendingEvents;
+    this.write(all);
+  }
+  history(id) {
+    if(!this.memory)throw Error('A mentor and project are required');
+    return this.locked(()=>{
+      this.ensureSeeded();
+      return this.memory.events().filter(e=>!id || e.paperId===id);
+    });
+  }
+  ancestors(paper) {
+    const all=new Map(this.ensureSeeded().map(p=>[p.id,p]));
+    const parents=[],seen=new Set([paper.id]);
+    for(let id=paper.previousPaperId;id;) {
+      const p=all.get(id);
+      if(!p || seen.has(id) || p.lineageId!==paper.lineageId || p.status!=='finalized') throw Error('Invalid revision lineage');
+      parents.push(p); seen.add(id); id=p.previousPaperId;
+    }
+    return parents;
+  }
+  withPaper(id,fn) {
+    if(!this.memory)throw Error('A mentor and project are required');
+    return this.locked(()=>fn(this.get(id)));
+  }
+  recordCorrection(id,input) {
+    return this.withPaper(id,p=>{
+      assertRevision(p,input.baseUpdatedAt);
+      return this.memory.record(p,input);
+    });
+  }
+  // Local, independent of model grants. Updating the index never replaces a
+  // previous review, resets a decision or changes the original annotations.
+  indexIssues(id,{baseUpdatedAt}={}) {
+    if(!this.memory)throw Error('A mentor and project are required');
+    const p=this.get(id);
+    assertRevision(p,baseUpdatedAt);
+    if(p.status!=='waiting_for_check')throw Error('Expected a review awaiting mentor decisions');
+    const rust=this.memory.rust;
+    const prepared=require('./mentor_issues').buildIssueIndex(p.pages,pendingHits(p,{rust}),{rust,previous:p.issueIndex});
+    return this.locked(()=>{
+      const current=this.get(id);
+      assertRevision(current,p.updatedAt);
+      if(JSON.stringify(current.issueIndex)!==JSON.stringify(prepared.index))
+        this.update(id,row=>{row.issueIndex=prepared.index;});
+      return prepared;
+    });
+  }
+  proposeIssue(id,input) {
+    return this.withPaper(id,p=>{
+      assertRevision(p,input.baseUpdatedAt);
+      return require('./mentor_issue_memory').propose(this,p,input);
+    });
+  }
+  decideIssue(id,targetId,action) {
+    return this.withPaper(id,p=>require('./mentor_issue_memory').decide(this,p,targetId,action));
+  }
+  listCases() {
+    if(!this.memory)throw Error('A mentor and project are required');
+    return this.locked(()=>{
+      this.ensureSeeded();
+      return this.memory.cases(this.publicStore);
+    });
+  }
+  decideCase(targetId,relation) {
+    return this.memory.decideCase(targetId,relation,this.publicStore);
+  }
+  proposeRelease(id,correctionId,relation) {
+    return this.withPaper(id,p=>this.memory.proposeRelease(p,correctionId,relation,this.publicStore));
+  }
+  proposePreference(id,sourceId,input) {
+    return this.withPaper(id,p=>this.memory.propose(p,sourceId,input));
+  }
+  approvePreference(id,input) {return this.memory.decide(id,'approve',input);}
+  rejectPreference(id,input) {return this.memory.decide(id,'reject',input);}
+  revokePreference(id,input) {return this.memory.decide(id,'revoke',input);}
+  reviewMemory(id,options) {
+    if(!this.memory)return options?.forModel?[]:{followups:[],preferences:[]};
+    return this.withPaper(id,p=>this.memory.select(p,this.ancestors(p),options));
+  }
+  resolveFollowup(id,targetId,input) {
+    return this.withPaper(id,p=>this.memory.resolve(p,this.ancestors(p),targetId,input));
   }
   listSummaries() {
-    return this.ensureSeeded().map(({pages,...rest})=>({...rest,annotationsCount:Array.isArray(rest.annotations)?rest.annotations.length:0}));
+    return this.ensureSeeded().map(({pages,issueIndex,...rest})=>({...rest,annotationsCount:Array.isArray(rest.annotations)?rest.annotations.length:0}));
   }
   get(id) {const p=this.ensureSeeded().find(p=>p.id===id); if(!p) throw Error('Paper not found'); return p;}
   update(id,fn) {
+    if(this.memory && !this.memory.locked)return this.locked(()=>this.update(id,fn));
     const all=this.ensureSeeded(), p=all.find(p=>p.id===id);
     if(!p || p.status==='finalized') throw Error('Paper missing or finalized');
-    fn(p); p.updatedAt=Math.max(Date.now(), (p.updatedAt || 0) + 1); this.write(all); return p;
+    fn(p); p.updatedAt=Math.max(Date.now(), (p.updatedAt || 0) + 1); this.write(all);
+    if(this.memory)this.flush(all);
+    return p;
   }
   async ensureParsed(id) {
     const cur=this.get(id);
@@ -166,25 +296,29 @@ class ReviewWorkspace {
     let pages=null, metadata={}, parseError=null;
     try { ({pages,metadata}=JSON.parse((await python([file])).stdout)); }
     catch(err) { parseError=String(err?.stderr||err?.message||'Failed to parse PDF').trim(); }
-    const all=this.ensureSeeded();
-    const p=all.find(v=>v.id===id);
-    if(!p) return cur;
-    if(Array.isArray(pages) && pages.length) {
-      p.pages=pages; p.pageCount=pages.length; delete p.parseError;
-      const warn=textQualityWarning(metadata);
-      if(warn) p.textWarning=warn; else delete p.textWarning;
-      const inferred=inferMetadataFields(pages,metadata,p.title,'','');
-      if(p.firstAuthor==='Unknown author' && inferred.firstAuthor!=='Unknown author') p.firstAuthor=inferred.firstAuthor;
-      p.updatedAt=Math.max(Date.now(), (p.updatedAt || 0) + 1); this.write(all);
-    } else if(parseError) {
-      p.parseError=parseError; p.updatedAt=Math.max(Date.now(), (p.updatedAt || 0) + 1); this.write(all);
-    }
-    return p;
+    return this.locked(()=>{
+      const all=this.ensureSeeded();
+      const p=all.find(v=>v.id===id);
+      if(!p) return cur;
+      if(Array.isArray(pages) && pages.length) {
+        p.pages=pages; p.pageCount=pages.length; delete p.parseError;
+        const warn=textQualityWarning(metadata);
+        if(warn) p.textWarning=warn; else delete p.textWarning;
+        const inferred=inferMetadataFields(pages,metadata,p.title,'','');
+        if(p.firstAuthor==='Unknown author' && inferred.firstAuthor!=='Unknown author') p.firstAuthor=inferred.firstAuthor;
+        p.updatedAt=Math.max(Date.now(), (p.updatedAt || 0) + 1); this.write(all);
+      } else if(parseError) {
+        p.parseError=parseError; p.updatedAt=Math.max(Date.now(), (p.updatedAt || 0) + 1); this.write(all);
+      }
+      return p;
+    });
   }
-  async importPdf({filename='Manuscript.pdf',base64,buffer,sourceFile,title,firstAuthor}) {
+  async importPdf({filename='Manuscript.pdf',base64,buffer,sourceFile,title,firstAuthor,previousPaperId,stage}) {
+    const parent=this.checkParent(previousPaperId,stage);
     const id=randomUUID(), pdfPath='pdfs/'+id+'.pdf', file=path.join(this.dir,pdfPath);
     fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});
     if (sourceFile) {
+      this.externalInput(sourceFile);
       if (!hasPdfHeaderFile(sourceFile)) throw Error('Expected a PDF document');
       try { fs.renameSync(sourceFile, file); fs.chmodSync(file, 0o600); }
       catch { fs.copyFileSync(sourceFile, file); fs.chmodSync(file, 0o600); try { fs.unlinkSync(sourceFile); } catch {} }
@@ -199,13 +333,38 @@ class ReviewWorkspace {
     const inferred=inferMetadataFields(pages,metadata,filename,title,firstAuthor);
     title=inferred.title;
     firstAuthor=inferred.firstAuthor;
-    const all=this.ensureSeeded(), norm=s=>s.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
-    const edition=1+Math.max(0,...all.filter(p=>norm(p.title)===norm(title)).map(p=>p.edition));
-    const paper={id,title,firstAuthor,edition,status:'todo',pdfPath,pageCount:pages.length,pages,annotations:[],createdAt:Date.now(),updatedAt:Date.now()};
-    if(parseError) paper.parseError=parseError;
-    const warn=textQualityWarning(metadata);
-    if(warn) paper.textWarning=warn;
-    all.push(paper); this.write(all); return paper;
+    return this.addPaper({id,title,firstAuthor,pdfPath,pages,metadata,parseError},parent,stage);
+  }
+  checkParent(previousPaperId,stage) {
+    if(stage!==undefined && (typeof stage!=='string' || !stage.trim() || stage==='*')) throw Error('Invalid manuscript stage');
+    if(previousPaperId===undefined)return;
+    if(!this.memory)throw Error('A mentor and project are required for revisions');
+    const parent=this.get(previousPaperId);
+    if(parent.status!=='finalized')throw Error('Finalize the previous review first');
+    return parent;
+  }
+  importText({title,firstAuthor='Unknown author',pages,previousPaperId,stage}) {
+    if(!this.memory || typeof title!=='string' || !title.trim() || !Array.isArray(pages) || !pages.length)
+      throw Error('Expected scoped manuscript text');
+    const parent=this.checkParent(previousPaperId,stage);
+    const formatted=pages.map((paragraphs,i)=>{
+      if(!Array.isArray(paragraphs) || !paragraphs.every(t=>typeof t==='string'))throw Error('Expected paragraphs by page');
+      return {pageNumber:i+1,width:612,height:792,sections:[],title,textBlocks:paragraphs.map((text,j)=>
+        ({text,x:.09,y:(j+1)/(paragraphs.length+1),w:.82,h:.8/(paragraphs.length+1)}))};
+    });
+    return this.addPaper({id:randomUUID(),title,firstAuthor,pdfPath:null,pages:formatted},parent,stage);
+  }
+  addPaper({id,title,firstAuthor,pdfPath,pages,metadata,parseError},parent,stage) {
+    return this.locked(()=>{
+      const all=this.ensureSeeded(), norm=s=>s.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
+      const edition=this.memory?(parent?.edition??0)+1:1+Math.max(0,...all.filter(p=>norm(p.title)===norm(title)).map(p=>p.edition));
+      const paper={id,title,firstAuthor,edition,status:'todo',pdfPath,pageCount:pages.length,pages,annotations:[],createdAt:Date.now(),updatedAt:Date.now()};
+      if(this.memory)Object.assign(paper,{lineageId:parent?.lineageId??id,previousPaperId:parent?.id,stage:stage??(parent?'revision':'draft')});
+      if(parseError) paper.parseError=parseError;
+      const warn=textQualityWarning(metadata);
+      if(warn) paper.textWarning=warn;
+      all.push(paper); this.write(all); return paper;
+    });
   }
   async renderPdfPage(id,num,dpi=144) {
     const p=await this.ensureParsed(id);
@@ -226,7 +385,62 @@ class ReviewWorkspace {
     return {buffer:fs.readFileSync(file),contentType:'image/png'};
   }
 
-  async runAutoReview(id,{store,callLlm,force=false,baseUpdatedAt,visualReview=callLlm?.visualReview!==false}={}) {
+  reviewPlan(id) {
+    return this.withPaper(id,p=>reviewPlan(this,p));
+  }
+
+  // Compute one non-binding first-read queue. Build missing issue entries
+  // in memory without changing the paper, history or export preconditions.
+  focusPlan(id,{route='A',baseUpdatedAt}={}) {
+    return this.withPaper(id,p=>{
+      assertRevision(p,baseUpdatedAt);
+      const rust=this.memory.rust;
+      const hits=pendingHits(p,{rust});
+      const paper=route==='A'?p:{...p,issueIndex:require('./mentor_issues')
+        .buildIssueIndex(p.pages,hits,{rust,previous:p.issueIndex}).index};
+      return require('./mentor_focus').focusCandidates(paper,reviewPlan(this,paper,hits),{rust,route});
+    });
+  }
+
+  // Recheck without invalidating any prior decisions or rerunning discovery.
+  async recheckReview(id,{callLlm,baseUpdatedAt,tables,sourceIndex,issueIndex=false,visualReview=callLlm?.visualReview!==false}={}) {
+    if(!this.memory)throw Error('A mentor and project are required');
+    const paper=this.get(id);
+    assertRevision(paper,baseUpdatedAt);
+    if(paper.status!=='waiting_for_check')throw Error('Expected a review awaiting mentor decisions');
+    callLlm=callLlm?.forReview?.()??callLlm;
+    const hits=pendingHits(paper,{rust:this.memory.rust});
+    let prepared;
+    if(issueIndex){
+      const {buildIssueIndex,localSource}=require('./mentor_issues');
+      prepared=buildIssueIndex(paper.pages,hits,{rust:this.memory.rust,previous:paper.issueIndex});
+      sourceIndex??=localSource(prepared.index);
+    }
+    const getImage=paper.pdfPath&&visualReview&&callLlm?async page=>{
+      const {buffer,contentType}=await this.renderPdfPage(id,page,180);
+      return {page,mimeType:contentType,data:buffer.toString('base64')};
+    }:undefined;
+    const commit=await session(this,paper,callLlm)(hits,{tables,getImage,sourceIndex});
+    return this.update(id,p=>{
+      if(p.updatedAt!==paper.updatedAt)throw Error('Paper changed during review. Reload and retry.');
+      if(prepared)p.issueIndex=prepared.index;
+      commit(p,p.reviewCoverage??={},hits.map(h=>h.annotationId),'recheck');
+    });
+  }
+
+  formatPolicy(id) {return require('./format_policy').policyFor(this,id);}
+  proposeFormatPolicy(id,{layer,overrides}) {
+    return require('./format_policy').policyFor(this,id,{type:'proposal',layer,overrides});
+  }
+  decideFormatPolicy(id,targetId,action) {
+    if(!['approve','reject','revoke'].includes(action))throw Error('Invalid format decision');
+    return require('./format_policy').policyFor(this,id,{type:action,targetId});
+  }
+  async lintPaper(id,options) {
+    return require('./paper_audit').auditPaper(this,this.get(id),options);
+  }
+
+  async runAutoReview(id,{store,callLlm,force=false,baseUpdatedAt,visualReview=callLlm?.visualReview!==false,formatReview=true}={}) {
     callLlm=callLlm?.forReview?.() ?? callLlm;
     const paper=await this.ensureParsed(id);
     assertRevision(paper,baseUpdatedAt);
@@ -235,11 +449,19 @@ class ReviewWorkspace {
       throw Error(paper.parseError);
     }
     if(paper.status!=='todo' && !force) throw Error('Already reviewed');
+    const mentor=this.memory?session(this,paper,callLlm):null;
+    // Independent local task. No measurements enter prompts, proposals,
+    // annotations or the mentor event journal. Failure is visible, non-fatal.
+    const formatTask=formatReview&&paper.pdfPath ?
+      this.lintPaper(id).catch(()=>({status:'unavailable',reason:'local-check-failed'})):null;
     let audit=null;
-    if(paper.pdfPath) try { audit = await pdfIngest.auditPdf(path.join(this.dir,paper.pdfPath)); } catch {}
-    const {cards,stances}=retrieval.reviewCards(store);
+    if(paper.pdfPath) try { audit = await pdfIngest.auditPdf(path.join(this.dir,paper.pdfPath),{semanticOnly:true}); } catch {}
+    // Never read a legacy archive or another project's graph as public data.
+    const rules=this.memory?this.publicStore:store;
+    const {cards,stances}=rules?retrieval.reviewCards(rules):{cards:[],stances:[]};
+    const keys=new Map(cards.map(({criterion:c})=>[c.id,targetKey(c)]));
     const generated=[];
-    const layout=audit ? {duplicateFigures:audit.duplicate_figures,tinyText:audit.tiny_font_pages,denseFigures:audit.dense_figure_candidates,chapterBalance:audit.chapter_balance} : {};
+    const layout=audit ? {duplicateFigures:audit.duplicate_figures,chapterBalance:audit.chapter_balance} : {};
     if (paper.pdfPath && fs.existsSync(path.join(this.dir,paper.pdfPath))) {
       const result=await python(['--page-layout',path.join(this.dir,paper.pdfPath)]);
       layout.pageText=JSON.parse(result.stdout);
@@ -255,17 +477,20 @@ class ReviewWorkspace {
         page:region.page,mimeType:'image/png',data:fs.readFileSync(path.join(dir,file)).toString('base64')
       })}));
     };
-    const {hits,coverage}=await reviewManuscript(paper.pages,cards,callLlm,layout,stances,getImage);
-    for(const {page,block,quote,comment,refs,rule,writingRuleId,severity,category,purpose,reviewTrack,rationale,visualEvidence,visualConflict,peerWarning} of hits) {
+    const {hits:baseline,coverage}=await reviewManuscript(paper.pages,cards,callLlm,layout,stances,getImage);
+    const hits=baseline.filter(hit=>!isFormattingOnly(hit));
+    const report=await formatTask;
+    const commit=mentor && await mentor(hits,{keys,getImage});
+    for(const {page,block,quote,comment,refs,rule,writingRuleId,severity,category,purpose,reviewTrack,rationale,visualEvidence,visualConflict,peerWarning,memoryIds,memoryOnly} of hits) {
       generated.push({...annotation(page,{...block,x:pinX(block)},comment), excerpt:quote,
-        evidenceRefs:refs, criterionId:rule?.id, writingRuleId, severity,category,purpose,reviewTrack,rationale,visualEvidence,visualConflict,peerWarning});
+        evidenceRefs:refs, criterionId:rule?.id, targetKey:keys.get(rule?.id), writingRuleId, severity,category,purpose,reviewTrack,rationale,visualEvidence,visualConflict,peerWarning,memoryIds,memoryOnly});
     }
 
     return this.update(id,p=>{
       if(p.updatedAt!==paper.updatedAt) throw Error('Paper changed during review. Reload and retry.');
       if(p.status!=='todo' && !force) throw Error('Already reviewed');
-      if(force && !generated.some(a=>!a.writingRuleId) && (coverage.incompleteRequests || coverage.scienceWarning) &&
-          p.annotations.some(a=>a.source==='ai' && !a.writingRuleId))
+      if(force && !generated.some(a=>!a.writingRuleId&&!a.memoryOnly) && (coverage.incompleteRequests || coverage.scienceWarning) &&
+          p.annotations.some(a=>a.source==='ai' && !a.writingRuleId&&!a.memoryOnly))
         throw Error('The reviewer returned incomplete replies after retry. No new comments were verified. Previous annotations were preserved. Please re-run Auto Review.');
       if(force && ['partial','failed','skipped'].includes(coverage.writingReview?.status) &&
           p.annotations.some(a=>a.source==='ai' && a.writingRuleId) && !generated.some(a=>a.writingRuleId))
@@ -276,8 +501,36 @@ class ReviewWorkspace {
       const same=(a,b)=>a.source==='ai'&&a.page===b.page&&a.x===b.x&&a.y===b.y&&
         a.excerpt===b.excerpt&&a.originalAiText===b.originalAiText;
       p.annotations=[...retained,...generated.filter(a=>!retained.some(b=>same(b,a)))];
+      commit?.(p,coverage,generated.map(a=>retained.some(b=>same(b,a))?null:a.id),'auto');
       p.reviewCoverage=coverage;
+      if(report)p.formatCheck={status:report.status,reason:report.reason,at:report.at,
+        backend:report.backend,findings:report.findings?.length};
+      else delete p.formatCheck;
       p.annotations.sort(flow); p.status='waiting_for_check';
+    });
+  }
+  // A purely personal suggestion cannot be used after withdrawal without
+  // a fresh, explicit assessment. A supported baseline finding stands alone.
+  checkUse(paper) {
+    if(!this.memory)return;
+    const affected=paper.annotations.filter(a=>a.memoryOnly&&approved(a));
+    if(!affected.length)return;
+    const {preferences,followups}=this.reviewMemory(paper.id);
+    const active=new Set([...preferences,...followups].map(r=>r.id));
+    const confirmed=new Set(this.memory.events().filter(e=>e.type==='reconfirm'&&e.paperId===paper.id)
+      .map(e=>e.targetId));
+    if(affected.some(a=>!a.memoryIds.some(id=>active.has(id))&&!confirmed.has(a.decisionId)))
+      throw Error('Withdrawn mentor suggestion. Reject, re-review or independently reconfirm it.');
+  }
+  reconfirmAnnotation(id,annotationId,{reason,baseUpdatedAt}={}) {
+    return this.withPaper(id,p=>{
+      assertRevision(p,baseUpdatedAt);
+      const a=p.annotations.find(v=>v.id===annotationId);
+      if(!a?.memoryOnly || !approved(a) || !reason?.trim())throw Error('Expected a reviewed memory suggestion and reason');
+      const {preferences,followups}=this.reviewMemory(id);
+      if([...preferences,...followups].some(r=>a.memoryIds.includes(r.id))) throw Error('Suggestion is still active');
+      return this.memory.commit([{type:'reconfirm',id:'reconfirm/'+a.decisionId,paperId:id,
+        annotationId,targetId:a.decisionId,reason}])[0];
     });
   }
   saveAnnotations(id,items,{baseUpdatedAt}={}) {
@@ -295,6 +548,10 @@ class ReviewWorkspace {
           const reset=a.status==='reset';
           const changed=a.text!==old.text;
           const status=reset||changed&&old.status==='accepted'&&a.status==='accepted'?'pending':a.status;
+          if(this.memory&&p.issueIndex&&(changed||reset||old.status!=='pending'&&status==='pending')){
+            // Reverting an edit must not revive approval tied to an old draft.
+            (p.issueEpochs??={})[old.id]=randomUUID();
+          }
           const reviewedAt=['accepted','rejected'].includes(status)?
             (old.status===status&&!changed&&old.reviewedAt||Date.now()):null;
           return {...old,text:reset?old.originalAiText:a.text,status,reviewedAt,updatedAt:Date.now()};
@@ -302,19 +559,52 @@ class ReviewWorkspace {
         if(a.source!=='manual'||!['pending','saved'].includes(a.status)) throw Error('Invalid manual note');
         if(a.writingRuleId && (!writingRule(a.writingRuleId)||typeof a.excerpt!=='string'||!a.excerpt.trim()||a.criterionId))
           throw Error('Choose a valid writing criterion and select its source passage.');
-        return {...a,originalAiText:null,createdAt:old?.createdAt||Date.now(),updatedAt:Date.now()};
+        const manual={...a,originalAiText:null,createdAt:old?.createdAt||Date.now(),updatedAt:Date.now()};
+        for(const key of ['decisionId','memoryOnly','memoryIds','targetKey'])delete manual[key];
+        return manual;
       });
       if(p.annotations.some(a=>a.source==='ai'&&!ids.has(a.id))) throw Error('Missing AI annotation');
+      if(this.memory) {
+        const prior=new Map(p.annotations.map(a=>[a.id,a]));
+        const removed=p.annotations.filter(a=>!ids.has(a.id)).map(a=>({...a,status:'removed'}));
+        p.pendingEvents=[...next,...removed].map(a=>decision(p,a,prior.get(a.id))).filter(Boolean);
+        this.checkUse({...p,annotations:next.filter(a=>a.decisionId!==prior.get(a.id)?.decisionId)});
+        if(!p.pendingEvents.length)delete p.pendingEvents;
+      }
       p.annotations=next.sort(flow);
     });
   }
-  finalizeReview(id,{engine,baseUpdatedAt}) {
+  finalizeReview(id,{engine,baseUpdatedAt}={}) {
     const paper=this.get(id);
     assertRevision(paper,baseUpdatedAt);
     if(paper.status==='finalized') return paper;
     return this.update(id,p=>{
+      assertRevision(p,baseUpdatedAt);
       requireReviewed(p);
-      for(const a of p.annotations.filter(approved)) {
+      // Project decisions stay in their journal. Approval to export a
+      // comment does not authorize sharing the example via the global graph.
+      if(this.memory) {
+        this.checkUse(p);
+        const cases=this.memory.caseDrafts(p,this.publicStore);
+        if(cases.length)p.pendingEvents=cases;
+        p.status='finalized';
+        return;
+      }
+      const unclassified=[];
+      const academic=p.annotations.filter(a=>approved(a)&&!isFormattingOnly(a)&&
+        !(a.criterionId&&isFormattingOnly(engine.store.getNode(a.criterionId))));
+      for(const a of academic) {
+        if(!a.criterionId || !a.excerpt?.trim())continue;
+        if(!a.targetKey && /^criterion:\d+$/.test(a.criterionId)) {
+          unclassified.push(a.id);
+          continue;
+        }
+        const target=engine.store.getNode(a.criterionId);
+        if(target?.status!=='active' || a.targetKey && targetKey(target)!==a.targetKey)throw Error('stale target');
+      }
+      if(unclassified.length)p.unclassifiedExamples=unclassified;
+      for(const a of academic) {
+        if(unclassified.includes(a.id))continue;
         const source='workspace/'+id+'/'+a.id;
         if(engine.listProposals().some(v=>v.source===source)) continue;
         const rule=writingRule(a.writingRuleId);
@@ -322,9 +612,10 @@ class ReviewWorkspace {
         // read-only and the paper-specific comment stays in the episode.
         const draftCriterion=rule ? {writingRuleId:rule.id,content:rule.content,triggerCondition:rule.trigger,
           passCondition:rule.pass,severity:a.source==='manual'?'SHOULD_RAISE':a.severity} : {content:a.text,severity:a.severity||'SHOULD_RAISE'};
-        engine.proposeEvolution({source,action:a.criterionId?'revise':'adopt',targetCriterionId:a.criterionId,
-          draftCriterion,evidenceEpisode:a.excerpt?[{manuscriptExcerpt:a.excerpt,reviewComment:a.text,verdict:'BLOCK',
-            excerptVerified:!!rule && !!p.pages.find(page=>page.pageNumber===a.page)?.textBlocks?.some(b=>b.text?.includes(a.excerpt)),
+        if(a.criterionId && !a.excerpt?.trim())continue;
+        engine.proposeEvolution({source,action:a.criterionId?'append':'adopt',targetCriterionId:a.criterionId,
+          targetKey:a.targetKey,draftCriterion:a.criterionId?undefined:draftCriterion,evidenceEpisode:a.excerpt?[{manuscriptExcerpt:a.excerpt,reviewComment:a.text,verdict:'BLOCK',
+            excerptVerified:!!p.pages.find(page=>page.pageNumber===a.page)?.textBlocks?.some(b=>b.text?.includes(a.excerpt)),
             paperMeta:{title:p.title,page:a.page,...(rule?{writingRuleId:rule.id,edition:p.edition}:{})}}]:[]});
       }
       p.status='finalized';
@@ -344,6 +635,7 @@ class ReviewWorkspace {
     const p=this.get(id);
     assertRevision(p,baseUpdatedAt);
     requireReviewed(p);
+    this.checkUse(p);
     const kept=p.annotations.filter(approved).sort(flow)
       .map(a=>({source:a.source,status:a.status,page:a.page,x:a.x,y:a.y,excerpt:a.excerpt||'',text:a.text}));
     if(!kept.length)throw Error('No approved comments to export.');
@@ -360,15 +652,22 @@ class ReviewWorkspace {
       await python(['--export',srcArg,specFile,outFile]);
       // Discard the temporary file if someone reset a decision during rendering.
       assertRevision(this.get(id),p.updatedAt);
+      this.checkUse(p);
       const base=cleanOneLine(p.title||'Manuscript').replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim().slice(0,80)||'Manuscript';
       const filename=`${base}_Edition${p.edition}_Reviewed.pdf`;
       if(saveToDisk || outputPath) {
         const downloadsDir=path.join(os.homedir(),'Downloads');
-        const targetDir=fs.existsSync(downloadsDir)?downloadsDir:expDir;
-        const dest=outputPath?path.resolve(outputPath):path.join(targetDir,filename);
+        const targetDir=!this.memory && fs.existsSync(downloadsDir)?downloadsDir:expDir;
+        const dest=outputPath?path.resolve(outputPath):path.join(targetDir,this.memory?token+'-'+filename:filename);
         fs.mkdirSync(path.dirname(dest),{recursive:true});
         protectSource(this.dir,dest);
-        try { fs.renameSync(outFile,dest); } catch(err) {
+        if(this.memory) {
+          const parent=fs.realpathSync(path.dirname(dest)),root=fs.realpathSync(this.archive);
+          if(path.extname(dest).toLowerCase()!=='.pdf' ||
+            (parent===root || parent.startsWith(root+path.sep)) && parent!==fs.realpathSync(expDir))
+            throw Error('Choose a PDF destination outside the managed archive');
+          fs.copyFileSync(outFile,dest,fs.constants.COPYFILE_EXCL);
+        } else try { fs.renameSync(outFile,dest); } catch(err) {
           if(err.code!=='EXDEV')throw err;
           // Cross-device copies must not follow links or truncate an existing manuscript.
           fs.copyFileSync(outFile,dest,fs.constants.COPYFILE_EXCL);

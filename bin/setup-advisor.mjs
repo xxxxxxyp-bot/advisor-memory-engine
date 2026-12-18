@@ -139,7 +139,7 @@ function clearDemoPapersFromWorkspace(memoryDir) {
   try {
     const papers = JSON.parse(readFileSync(wsFile, 'utf8'));
     if (!Array.isArray(papers)) return 0;
-    const kept = papers.filter((p) => Boolean(p?.pdfPath) || !DEMO_TITLES.includes(p?.title));
+    const kept = papers.filter((p) => p?.lineageId || Boolean(p?.pdfPath) || !DEMO_TITLES.includes(p?.title));
     const removed = papers.length - kept.length;
     if (removed > 0) {
       writeFileSync(wsFile, JSON.stringify(kept), 'utf8');
