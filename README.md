@@ -7,7 +7,13 @@
 
 ---
 
-## v1.7.0 · Edition 14 第七阶段 · 本地格式检查和学术审稿
+## v1.8.0 · Edition 14 · 每篇 12 条候选，导师逐条审核
+
+自动审稿在顺序首读、双模型科学与图表核验之后，按修改收益优先选出最多 12 条新建议。稿件问题少时不补数。保留导师手工、已批准和改写中的批注。后备建议不计作拒绝，不参与记忆学习或 PDF 导出。后备可能含重要问题，审核前可通过[工作区接口](docs/edition14-memory.md)检查并恢复。筛选发生在审稿之后，全文和图像核验仍会消耗模型额度。
+
+升级保留原档案路径、项目范围和模型配置。运行 `npm run doctor` 检查 PDF 环境。需要补装时运行 `npm run setup:advisor -- --skip-seed --setup-python`，不要重置已有档案。第十三至十五阶段的跨轮匹配、原子化及自动关联实验未进入发行包。
+
+### 本地格式检查和学术审稿
 
 Paper Linter 在本地检查图内字号、图像 DPI、页面越界与图像重复。执行 `npm run build:rust` 构建 Rust 工具。格式规范独立审批，检查结果另存为本地报告。图表分组、数据含义、跨章复用、写作与科学证据仍由审稿模型判断。A 至 E 只调整首轮阅读顺序，所有学术候选仍需导师逐条审核。
 
@@ -74,9 +80,10 @@ Paper Linter 在本地检查图内字号、图像 DPI、页面越界与图像重
 
 ## 在 DSH 中如何安装并由 Agent 完成全部配置
 
-1. 首次安装到 DSH Desktop `0.2.1-rc.2` 时，请先初始化 Desktop 配置并完全退出 Desktop。在确认可以修改对应配置后使用原生插件命令。
+1. DSH Desktop `0.2.1-rc.2` 的 `desktop` 配置由 Electron 管理。通过 Desktop 的插件管理功能安装或升级 [v1.8.0 发行包](https://github.com/xxxxxxyp-bot/advisor-memory-engine/releases/tag/v1.8.0)。若已通过本地目录链接安装，保留原有链接和配置，更新链接指向的源码并重启。不要用 CLI 改写 Desktop 配置。
+   如需从命令行验证，可在单独的测试配置中安装已下载的发行包。若 pnpm 禁止构建脚本，只需为已核实的本插件开启安装脚本，或在包目录执行 `npm run setup:advisor -- --skip-seed --setup-python` 并检查 `npm run doctor`。
    ```bash
-   dsh plugin --profile desktop add github:xxxxxxyp-bot/advisor-memory-engine
+   dsh plugin --profile advisor-test add ./advisor-memory-engine-1.8.0.tgz
    ```
    宿主根据 [package.json](package.json) 加载 [Cordis 补丁](cordis.patch.yml)。`npm run install:integration` 仅用于旧版 OneBot 桥接。仅验证源码时直接运行下方测试，无须安装到 Desktop。
 2. 重新打开 Desktop，确认“导师审稿记忆”面板可用后，可以在 DSH 对话中提出以下要求。

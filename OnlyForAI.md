@@ -10,8 +10,10 @@
 
 ```yaml
 project: advisor-memory-engine
-version: 1.7.0
-review_edition: 8
+version: 1.8.0
+review_edition: 14
+first_pass_ai_candidates: 12
+mentor_approval_required: true
 repository: https://github.com/xxxxxxyp-bot/advisor-memory-engine
 license: MIT
 runtime:
@@ -65,7 +67,7 @@ Agents operating or modifying this codebase MUST respect these invariants:
 advisor-memory-engine/
 ├── OnlyForAI.md                  # THIS FILE: machine-facing identity, spec & playbooks
 ├── AGENT_INSTALL.md              # Human+Agent conversational onboarding script
-├── package.json                  # ESM pkg ("advisor-memory-engine" v1.7.0, "dsh-plugin" keyword), zero runtime deps, runs postinstall Python check/setup
+├── package.json                  # ESM pkg ("advisor-memory-engine" v1.8.0, "dsh-plugin" keyword), zero runtime deps, runs postinstall Python check/setup
 ├── cordis.patch.yml              # Default Cordis plugin config block (id: advisor-memory)
 ├── dsh/
 │   ├── host.mjs                  # Cordis entry (apply): registers 9 advisor_* tools, hooks systemPrompt & turn-stopping, mounts viewerRoutes
@@ -219,7 +221,7 @@ Before Auto Review, verify that every selected provider is authorized for the ma
 - `npm run viewer -- --port 4173 --dir ~/.dsh/advisor-memory` — Launch standalone local viewer on `127.0.0.1` (HTTP-only, non-DSH preview; do not leave running unrequested inside agent turns).
 - For authorized native installation on DSH Desktop `0.2.1-rc.2`, follow [AGENT_INSTALL.md](AGENT_INSTALL.md). The package declares `dsh.bundle.patch` and exports `dsh/host.mjs`. A source checkout and tests can run without changing the Desktop profile.
 - `npm run install:integration`, `npm run check` and `npm run uninstall` target only the legacy `dsh-onebot-qq` bridge.
-- npm postinstall can clean legacy demo entries and configure Python. Set `ADVISOR_SKIP_POSTINSTALL=1` to skip these actions.
+- npm postinstall checks the PDF environment and can configure Python. Use `ADVISOR_SKIP_POSTINSTALL=1` to skip it. Existing workspaces remain intact. During upgrades use `--skip-seed` and preserve archive paths and scope.
 - Python ingestor tests (use isolated `.venv`): `<venv>/bin/python -m unittest discover -s pdf-ingestor/tests -v`.
 
 ### Cordis Config (`cordis.patch.yml` & `dsh/config.mjs` `CONFIG_SPEC`)

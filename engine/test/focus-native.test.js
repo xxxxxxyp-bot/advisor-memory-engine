@@ -42,3 +42,40 @@ test('a worker cannot demote the first candidate with fictitious overlap',t=>{
   const out=focusCandidates(paper,plan,{route:'E'});
   assert.equal(out.backend,'js');assert.equal(out.priority.length,1);
 });
+
+test('per-paper approval budget agrees in Rust and JS',()=>{
+  const {applyBudget}=require('../src/candidate_budget');
+  const {paper}=fixture();
+  for(const [i,a] of paper.annotations.entries()){
+    a.text=a.originalAiText='Reconcile the contradictory metric for condition '+i;
+    a.category='science';a.purpose='mechanism';a.excerpt='Trial '+i;
+  }
+  const js=structuredClone(paper),native=structuredClone(paper);
+  const left={},right={};
+  applyBudget(js,left,8,false);
+  applyBudget(native,right,8,'required');
+  assert.equal(right.candidateBudget.backend,'rust');
+  assert.deepEqual(js,native);
+  assert.deepEqual(left.candidateBudget.selected,right.candidateBudget.selected);
+});
+
+test('bounded promotion transmits only anonymous scores and matches JS',t=>{
+  const {select,pref}=require('./81_mentor_priority');
+  const rules=[{...pref,type:'proposal',prioritize:true}];
+  const mock=t.mock.method(child,'spawnSync');
+  const a=select(rules,'required');
+  assert.equal(a.backend,'rust');
+  assert.equal(a.moves.length,2);
+  assert.deepEqual(a.moves,select(rules).moves);
+  const [,args,opts]=mock.mock.calls[0].arguments;
+  assert.deepEqual(args,[]);assert.deepEqual(opts.env,{});
+  const data=JSON.parse(opts.input);
+  assert.deepEqual(Object.keys(data),['v','n','priority']);
+  for(const row of data.priority){
+    assert.deepEqual(Object.keys(row),['keep','score','signal']);
+    assert.ok(typeof row.keep==='boolean'&&Number.isInteger(row.score)&&Number.isInteger(row.signal));
+  }
+  mock.mock.mockImplementation(()=>({status:0,stdout:'{"v":2,"moves":[[0,12]]}'}));
+  assert.deepEqual(select(rules,true),select(rules));
+  assert.throws(()=>select(rules,'required'),/unavailable/);
+});

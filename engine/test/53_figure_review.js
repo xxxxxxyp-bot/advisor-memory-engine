@@ -29,7 +29,8 @@ describe('Visual organization and cross-section artwork checks',()=>{
     const calls=[];
     const callLlm=async({stage,peer,prompt,images})=>{
       calls.push(stage);assert.equal(peer,true);
-      assert.doesNotMatch(prompt,/readability|font size|lettering|resolution|Faint callouts/iu);
+      const requests=prompt.replace('Do not propose layout changes for aesthetic consistency or readability alone.','');
+      assert.doesNotMatch(requests,/readability|font size|lettering|resolution|Faint callouts/iu);
       if(stage==='figure-read'){
         assert.equal(images.length,1);
         assert.match(prompt,/independent questions/);

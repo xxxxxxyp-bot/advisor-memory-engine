@@ -6,8 +6,14 @@ use std::{collections::HashSet, io};
 #[derive(Deserialize)]
 struct Input {
     v: u8,
+    #[serde(default)]
     rows: Vec<Row>,
+    #[serde(default)]
     adaptive: bool,
+    #[serde(default)]
+    n: usize,
+    #[serde(default)]
+    priority: Vec<Priority>,
 }
 
 #[derive(Deserialize, Default)]
@@ -121,8 +127,57 @@ fn rank(rows: &[Row], adaptive_mode: bool) -> Vec<Pick> {
     picks
 }
 
+#[derive(Deserialize)]
+struct Priority {
+    score: i32,
+    signal: u8,
+    keep: bool,
+}
+fn moves(rows: &[Priority], n: usize) -> Vec<[usize; 2]> {
+    let mut result = Vec::new();
+    let mut used = HashSet::new();
+    for _ in 0..(n / 6).min(2) {
+        let mut best = 0;
+        let mut pair = None;
+        for i in n.saturating_sub(4)..n {
+            let a = &rows[i];
+            if a.keep || a.signal != 0 || used.contains(&i) {
+                continue;
+            }
+            for (k, b) in rows.iter().enumerate().skip(n) {
+                if b.keep || b.signal == 0 || used.contains(&k) {
+                    continue;
+                }
+                let gain = b.score + i32::from(b.signal) - a.score;
+                if gain > best {
+                    best = gain;
+                    pair = Some([i, k]);
+                }
+            }
+        }
+        let Some(change) = pair else { break };
+        used.extend(change);
+        result.push(change);
+    }
+    result
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let req: Input = serde_json::from_reader(io::stdin().lock())?;
+    if req.v == 2 {
+        if req.n > req.priority.len()
+            || req
+                .priority
+                .iter()
+                .any(|r| r.signal > 18 || !(-5000..=5000).contains(&r.score))
+        {
+            return Err("invalid priority input".into());
+        }
+        return Ok(serde_json::to_writer(
+            io::stdout().lock(),
+            &serde_json::json!({"v":2,"moves":moves(&req.priority,req.n)}),
+        )?);
+    }
     if req.v != 1
         || req.rows.iter().any(|r| {
             !(-1000..=1000).contains(&r.value)

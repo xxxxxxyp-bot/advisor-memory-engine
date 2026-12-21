@@ -263,10 +263,20 @@ async function reviewUnit(pages,cards,callLlm,layout,stances,getImage) {
   coverage.controllerFacts=controllerFacts(manuscript);
   const protocolTask=dual?inspectProtocol({manuscript,ask,failure,facts:coverage.controllerFacts,
     models:[callLlm.model,callLlm.peerModel]}):null;
-  const discovery = ask('Read the complete manuscript in order, including methods, numbers, captions, tables, limitations and appendices. Review for an author revising this draft. Identify both problems that affect conclusions and concrete manuscript edits that materially improve interpretation or reproducibility. Trace the paper section by section: for each central result check whether a reader can reconstruct the protocol, interpret the figure or table, and trace its support to the correct data. Search the entire manuscript for an existing answer before proposing an edit. Split independent questions even when they concern the same experiment. For each revision suggestion identify the specific missing detail and the passage, table or caption to edit. Do not aim for any count. Use scope, protocols and independent evaluation units to interpret claims. Treat reuse and chapter signals only as leads. Evaluate each occurrence in context. Return a JSON array of {anchor,issue,criterionId,relatedCriterionIds}. Record each distinct issue once as a concise working note, with its manuscript block ID and exact IDs of the rules it actually invokes. Use [] for no related rules. The next pass will verify evidence and write the author-facing opinion. Suppress paraphrases of the manuscript, general principles, acknowledged scope and duplicate requests. Return [] if warranted.',{});
+  // Whole-manuscript discovery has no independent ballot rows to bisect.
+  // Retry the full prompt on provider length errors only. Never parse a prefix.
+  async function discover(instruction, extra) {
+    for (let attempt = 0; ; attempt++) {
+      try { return await ask(instruction, extra); }
+      catch (error) {
+        if (attempt >= 2 || !/^(?:length|max-tokens)$/.test(error.code || error.message)) throw error;
+      }
+    }
+  }
+  const discovery = discover('Read the complete manuscript in order, including methods, numbers, captions, tables, limitations and appendices. Review for an author revising this draft. Identify both problems that affect conclusions and concrete manuscript edits that materially improve interpretation or reproducibility. Trace the paper section by section: for each central result check whether a reader can reconstruct the protocol, interpret the figure or table, and trace its support to the correct data. Search the entire manuscript for an existing answer before proposing an edit. Split independent questions even when they concern the same experiment. For each revision suggestion identify the specific missing detail and the passage, table or caption to edit. Do not aim for any count. Use scope, protocols and independent evaluation units to interpret claims. Treat reuse and chapter signals only as leads. Evaluate each occurrence in context. Return a JSON array of {anchor,issue,criterionId,relatedCriterionIds}. Record each distinct issue once as a concise working note, with its manuscript block ID and exact IDs of the rules it actually invokes. Use [] for no related rules. The next pass will verify evidence and write the author-facing opinion. Suppress paraphrases of the manuscript, general principles, acknowledged scope and duplicate requests. Return [] if warranted.',{});
   // Independently inspect the PDF layout before seeing (and being anchored by)
   // the first reader's hypotheses. No minimum finding count or page cutoff.
-  const crossCheck = layout.pageText ? ask([
+  const crossCheck = layout.pageText ? discover([
     'Independently reconstruct the paper from the complete PDF text and the layout. Work from the main claims back to the data, not just from the example criteria. Look for scientific omissions that can change interpretation or replication. Trace each algorithm to its operational parameters, observables or privileged state, ablation, training data, split, loss, optimizer and checkpoint selection. Reconstruct denominators, class-wise results, comparison baselines, uncertainty and test units. Distinguish measured rates from schedules. Check the scope of simulation and hardware separately.',
     'Separately check the writing: identify specific ambiguous definitions, claims in the abstract or conclusion that materially change the reported result, confusing captions and broken notation. Do not police style or venue conventions. No redundant editing requests. Respect explicit limitations and results already reported elsewhere.',
     'The independently checked items below have already been addressed. Do not repeat them. Return only additional issues as a JSON array of {anchor,issue,criterionId,relatedCriterionIds,category}. Give one exact block ID per problem. Use category science, reproducibility or writing. Use null for no applicable rule. Return [] if there is nothing to add.'
@@ -333,6 +343,23 @@ async function reviewUnit(pages,cards,callLlm,layout,stances,getImage) {
       ...adjudication,candidates:unresolved,knownKeepIds:[...byId.values()].filter(d=>d.status==='keep').map(d=>d.id)
     });
     collectDecisions(fixes,new Set(unresolved.map(d=>d.id)));
+    // A provider can repeat the earlier ballot or renumber a sparse retry.
+    // A recovery pass may only fill missing IDs. It has no authority over
+    // already verified rows, and still has to pass the usual citation checks.
+    if(callLlm.recoverSparseDecisions && byId.size!==candidates.length){
+      for(const batch of [3,1]){
+        const missing=ballot.filter(d=>!byId.has(d.id));
+        for(let i=0;i<missing.length;i+=batch){
+          const subset=missing.slice(i,i+batch);
+          const ids=subset.map(d=>d.id);
+          const rows=await ask(instructions+'\nONLY decide these exact original IDs: '+JSON.stringify(ids)+
+            '. One decision per ID. Do not reuse other decisions or renumber. Include a specific reason for each.',{
+            ...adjudication,candidates:subset,requiredIds:ids
+          },false);
+          collectDecisions(rows,new Set(ids));
+        }
+      }
+    }
     if (byId.size!==candidates.length) throw Error('Missing or duplicate review decision after retry: '+ballot.filter(d=>!byId.has(d.id)).map(d=>d.id).join(', '));
   }
   const decisions=[...byId.values()];

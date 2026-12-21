@@ -8,12 +8,8 @@ const {MemoryEngine}=require('../src/engine');
 
 const {execFileSync}=require('node:child_process');
 function testPythonBin(){
-  const cands=[
-    process.env.ADVISOR_PDF_INGEST_PYTHON,
-    path.resolve(__dirname,'../../pdf-ingestor/.venv/bin/python'),
-    path.resolve(__dirname,'../../../pdf-ingestor/.venv/bin/python')
-  ].filter(Boolean);
-  return cands.find(p=>fs.existsSync(p))||'python3';
+  // DSH may keep the PDF environment under its profile instead of the package.
+  return require('../src/python_env').findWorkingPython()?.executable || 'python3';
 }
 function answerFixture(prompt) {
   const {requests}=JSON.parse(prompt.slice(prompt.indexOf('\n{')+1));

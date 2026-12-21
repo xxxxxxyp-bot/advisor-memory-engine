@@ -6,6 +6,7 @@ const {randomUUID} = require('node:crypto');
 const exec = require('node:util').promisify(require('node:child_process').execFile);
 const {reviewManuscript} = require('./global_review');
 const {session,reviewPlan} = require('./mentor_session');
+const {applyBudget,validateLimit,defaultLimit}=require('./candidate_budget');
 const {pendingHits} = require('./mentor_review');
 const {MentorMemory,identity,decision,replace} = require('./mentor_memory');
 const {Store}=require('./store');
@@ -276,7 +277,7 @@ class ReviewWorkspace {
     return this.withPaper(id,p=>this.memory.resolve(p,this.ancestors(p),targetId,input));
   }
   listSummaries() {
-    return this.ensureSeeded().map(({pages,issueIndex,...rest})=>({...rest,annotationsCount:Array.isArray(rest.annotations)?rest.annotations.length:0}));
+    return this.ensureSeeded().map(({pages,issueIndex,candidateReserve,...rest})=>({...rest,annotationsCount:Array.isArray(rest.annotations)?rest.annotations.length:0}));
   }
   get(id) {const p=this.ensureSeeded().find(p=>p.id===id); if(!p) throw Error('Paper not found'); return p;}
   update(id,fn) {
@@ -440,7 +441,24 @@ class ReviewWorkspace {
     return require('./paper_audit').auditPaper(this,this.get(id),options);
   }
 
-  async runAutoReview(id,{store,callLlm,force=false,baseUpdatedAt,visualReview=callLlm?.visualReview!==false,formatReview=true}={}) {
+  // A reserve entry can be brought back only as a fresh pending decision.
+  restoreCandidate(id,annotationId,{baseUpdatedAt}={}) {
+    return this.update(id,p=>{
+      assertRevision(p,baseUpdatedAt);
+      const reserve=p.candidateReserve;
+      const entry=reserve?.find(a=>a.id===annotationId);
+      const budget=p.reviewCoverage?.candidateBudget;
+      if(p.status!=='waiting_for_check'||!budget||entry?.source!=='ai'||entry.status!=='deferred'||
+         p.annotations.some(a=>a.id===annotationId))throw Error('Unknown deferred candidate');
+      p.candidateReserve=reserve.filter(a=>a.id!==annotationId);
+      p.annotations.push({...entry,status:'pending'});
+      p.annotations.sort(flow);
+      budget.restored.push(annotationId);
+    });
+  }
+
+  async runAutoReview(id,{store,callLlm,force=false,baseUpdatedAt,visualReview=callLlm?.visualReview!==false,formatReview=true,candidateLimit=defaultLimit}={}) {
+    validateLimit(candidateLimit);
     callLlm=callLlm?.forReview?.() ?? callLlm;
     const paper=await this.ensureParsed(id);
     assertRevision(paper,baseUpdatedAt);
@@ -450,6 +468,8 @@ class ReviewWorkspace {
     }
     if(paper.status!=='todo' && !force) throw Error('Already reviewed');
     const mentor=this.memory?session(this,paper,callLlm):null;
+    const localPriorities=p=>this.memory?this.memory.select(p,this.ancestors(p)).preferences.filter(r=>r.prioritize===true):[];
+    const priorityIds=new Set(localPriorities(paper).map(r=>r.id));
     // Independent local task. No measurements enter prompts, proposals,
     // annotations or the mentor event journal. Failure is visible, non-fatal.
     const formatTask=formatReview&&paper.pdfPath ?
@@ -481,9 +501,9 @@ class ReviewWorkspace {
     const hits=baseline.filter(hit=>!isFormattingOnly(hit));
     const report=await formatTask;
     const commit=mentor && await mentor(hits,{keys,getImage});
-    for(const {page,block,quote,comment,refs,rule,writingRuleId,severity,category,purpose,reviewTrack,rationale,visualEvidence,visualConflict,peerWarning,memoryIds,memoryOnly} of hits) {
+    for(const {page,block,quote,comment,refs,rule,writingRuleId,severity,category,purpose,reviewTrack,valueReviewId,discoveryTrack,rationale,visualEvidence,visualConflict,peerWarning,memoryIds,memoryOnly} of hits) {
       generated.push({...annotation(page,{...block,x:pinX(block)},comment), excerpt:quote,
-        evidenceRefs:refs, criterionId:rule?.id, targetKey:keys.get(rule?.id), writingRuleId, severity,category,purpose,reviewTrack,rationale,visualEvidence,visualConflict,peerWarning,memoryIds,memoryOnly});
+        evidenceRefs:refs,valueReviewId,discoveryTrack, criterionId:rule?.id, targetKey:keys.get(rule?.id), writingRuleId, severity,category,purpose,reviewTrack,rationale,visualEvidence,visualConflict,peerWarning,memoryIds,memoryOnly});
     }
 
     return this.update(id,p=>{
@@ -497,7 +517,8 @@ class ReviewWorkspace {
         throw Error('Writing review incomplete. Previous annotations were preserved. Please re-run Auto Review.');
       // A rerun must not erase the mentor's edits or transfer their
       // approval to a changed suggestion, even at the same source location.
-      const retained=force?p.annotations.filter(a=>a.source==='manual'||approved(a)):[];
+      const retained=force?p.annotations.filter(a=>a.source==='manual'||approved(a)||
+        (a.source==='ai'&&a.status==='pending'&&a.originalAiText!==a.text)):[];
       const same=(a,b)=>a.source==='ai'&&a.page===b.page&&a.x===b.x&&a.y===b.y&&
         a.excerpt===b.excerpt&&a.originalAiText===b.originalAiText;
       p.annotations=[...retained,...generated.filter(a=>!retained.some(b=>same(b,a)))];
@@ -506,7 +527,11 @@ class ReviewWorkspace {
       if(report)p.formatCheck={status:report.status,reason:report.reason,at:report.at,
         backend:report.backend,findings:report.findings?.length};
       else delete p.formatCheck;
-      p.annotations.sort(flow); p.status='waiting_for_check';
+      delete p.candidateReserve;
+      p.annotations.sort(flow);
+      const current=priorityIds.size?localPriorities(p).filter(r=>priorityIds.has(r.id)):[];
+      applyBudget(p,coverage,candidateLimit,this.memory?.rust??true,current);
+      p.status='waiting_for_check';
     });
   }
   // A purely personal suggestion cannot be used after withdrawal without
@@ -556,6 +581,7 @@ class ReviewWorkspace {
             (old.status===status&&!changed&&old.reviewedAt||Date.now()):null;
           return {...old,text:reset?old.originalAiText:a.text,status,reviewedAt,updatedAt:Date.now()};
         }
+        if(p.candidateReserve?.some(r=>r.id===a.id))throw Error('Restore the candidate before reviewing it');
         if(a.source!=='manual'||!['pending','saved'].includes(a.status)) throw Error('Invalid manual note');
         if(a.writingRuleId && (!writingRule(a.writingRuleId)||typeof a.excerpt!=='string'||!a.excerpt.trim()||a.criterionId))
           throw Error('Choose a valid writing criterion and select its source passage.');

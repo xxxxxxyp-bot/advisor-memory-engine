@@ -2,23 +2,21 @@
 
 > **Machine-Readable Architecture & Operations Dossier**: Read **[`OnlyForAI.md`](OnlyForAI.md)** first for full agent provenance, invariants, and all tool/HTTP specs.
 
-Version **1.7.0** ships Edition 14 with local format checks and optional [project-scoped mentor memory](docs/edition14-memory.md). Run `npm run build:rust` from the package root to build local Rust helpers. Leave mentorId and projectId unset to retain an existing unscoped archive. The seven optional domain packs are listed in the [pack catalog](packs/README.md).
+Version **1.8.0** ships Edition 14 with local format checks and optional [project-scoped mentor memory](docs/edition14-memory.md). Run `npm run build:rust` from the package root to build local Rust helpers. Leave mentorId and projectId unset to retain an existing unscoped archive. The seven optional domain packs are listed in the [pack catalog](packs/README.md).
 
 ---
 
 ## Phase 1: Native DSH Desktop plugin
 
-For first installation on DSH Desktop `0.2.1-rc.2`, use Git and an initialized Desktop profile. Quit Desktop completely. Run the following only when authorized to change the Desktop profile.
-
-```bash
-dsh plugin --profile desktop add github:xxxxxxyp-bot/advisor-memory-engine
-```
+DSH Desktop 0.2.1-rc.2 reserves the desktop profile for Electron. Use Desktop plugin management for [v1.8.0](https://github.com/xxxxxxyp-bot/advisor-memory-engine/releases/tag/v1.8.0). For a linked checkout, preserve the link and profile settings, update the checkout and restart. For isolated CLI testing with the downloaded package, run `dsh plugin --profile advisor-test add ./advisor-memory-engine-1.8.0.tgz`. If pnpm blocks setup, allow only the verified plugin or run `npm run setup:advisor -- --skip-seed --setup-python` from the package root. Check `npm run doctor` before reviewing.
 
 The DSH bundle loads [cordis.patch.yml](cordis.patch.yml) and [dsh/host.mjs](dsh/host.mjs). The separate `install:integration` script patches a legacy OneBot bridge. Reopen Desktop, check for the `导师审稿记忆` panel and call `advisor_list_packs({})` to verify the tools and Python environment.
 
-For a source-only check, run `npm test` and `npm run doctor` from a checkout. These checks do not require a Desktop installation. A normal npm installation runs a postinstall hook that may clean legacy demo entries and set up the Python environment. Set `ADVISOR_SKIP_POSTINSTALL=1` to skip this hook.
+For a source-only check, run `npm test` and `npm run doctor` from a checkout. These checks do not require a Desktop installation. The npm postinstall hook can set up Python. It leaves workspace records intact. For upgrades retain the current archive path and scope. Use `--skip-seed` for Python setup. Never force a reset during an upgrade. Set `ADVISOR_SKIP_POSTINSTALL=1` to skip this hook.
 
 ### Review permissions and model settings
+
+- Auto Review selects up to 12 new AI suggestions per paper for mentor decisions. Preserve all mentor edits and decisions during reruns. Deferred items stay outside approvals, memory decisions and PDF exports. Check `reviewCoverage.candidateBudget.overflowIds` for deferred protected items. Reviewers can restore individual suggestions through the workspace API before finalization. See [review policy](docs/edition14-memory.md).
 
 - Edition 13 enables sequential reading and `purposeReview` by default. Long manuscripts can trigger additional chapter, figure and evidence checks. Set `purposeReview: false` to disable the Edition 13 additions.
 - Leave all generated suggestions pending for the mentor. Editing an approved suggestion requires fresh approval. Exporting an annotated copy and proposing memories are separate actions, both gated on completed review.

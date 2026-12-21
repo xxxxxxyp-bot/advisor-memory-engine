@@ -293,6 +293,10 @@ class MentorMemory {
     if (!issue || paper.status!=='finalized' || issue.paperId!==paper.id ||
         !paper.annotations.some(a=>a.decisionId===issue.sourceId)) throw Error('Expected a current correction on a finalized paper');
     const body={...reminder(input),stage:required(input.stage,'stage')};
+    // Local prioritization is a separate, explicit opt-in. Do not infer
+    // importance from an exception, dismissal or past model permission.
+    if(input.prioritize!==undefined&&typeof input.prioritize!=='boolean')throw Error('Invalid priority flag');
+    if(input.prioritize)body.prioritize=true;
     // Identity includes the exact approved declaration. A new version requires
     // a new proposal. Repeating the original operation cannot undo a revoke.
     const id=digest([this.scope,sourceId,input.operationId??body]);

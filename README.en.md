@@ -1,13 +1,17 @@
 # Advisor-Memory-Engine
 
 **An evolving academic paper review memory engine and interactive review workspace for DeepSeek Harness (DSH) and research groups.**  
-Version **1.7.0** includes the **Edition 14** manuscript review pipeline, an empty JSONL memory store by default and zero npm runtime dependencies. Seven optional [domain packs](packs/README.md) provide 148 criteria and 490 contrastive anchors across 804 nodes and 644 edges. None presets a `MUST_BLOCK` rule. Chat recall uses offline bilingual BM25 ranking by default (`reviewTopK: 6`).
+Version **1.8.0** includes the **Edition 14** manuscript review pipeline, an empty JSONL memory store by default and zero npm runtime dependencies. Seven optional [domain packs](packs/README.md) provide 148 criteria and 490 contrastive anchors across 804 nodes and 644 edges. None presets a `MUST_BLOCK` rule. Chat recall uses offline bilingual BM25 ranking by default (`reviewTopK: 6`).
 
 > **[For AI Agents: OnlyForAI.md](OnlyForAI.md)** · **[中文文档](README.md)** · **[Agent Setup Playbook](AGENT_INSTALL.md)** · **[Domain Packs](packs/README.md)** · **[PDF Ingestor Guide](pdf-ingestor/README.md)**
 
 ---
 
 ## Edition 14 review and local checks
+
+Version 1.8.0 selects up to 12 new suggestions per manuscript. The mentor reviews each one before export. Additional suggestions remain deferred in the workspace, including protected overflow. Manual comments and previously approved or edited suggestions are preserved. The [workspace API](docs/edition14-memory.md) can restore a deferred suggestion for review. The budget applies after model calls. Full-text and image verification can add usage. Cross-round matching and experimental automatic merging are excluded.
+
+For an upgrade, retain the existing archive, project settings and profiles. Run `npm run doctor` to check PDF support. If needed use `npm run setup:advisor -- --skip-seed --setup-python`.
 
 Paper Linter checks label size, image DPI, repeated images and page overflow locally. Run `npm run build:rust` to build the native helpers from the bundled sources. The JS fallback requires no native npm modules. PDF measurement uses PyMuPDF with optional Tesseract for raster labels. The [mentor memory guide](docs/edition14-memory.md) covers project isolation, preference approval, withdrawal and A–E review priorities. Every suggestion still needs an individual decision.
 
@@ -30,10 +34,7 @@ The [guide](docs/writing-review.md) describes eight common criteria, [public rev
 
 ## Native DSH Desktop setup
 
-1. For an authorized first installation on DSH Desktop `0.2.1-rc.2`, initialize the desktop profile once, quit Desktop completely and run the following with Git installed. This modifies the Desktop profile.
-   ```bash
-   dsh plugin --profile desktop add github:xxxxxxyp-bot/advisor-memory-engine
-   ```
+1. DSH Desktop 0.2.1-rc.2 reserves the desktop profile for Electron. Use Desktop plugin management for [v1.8.0](https://github.com/xxxxxxyp-bot/advisor-memory-engine/releases/tag/v1.8.0). For a linked checkout, preserve the link and profile settings, update the checkout and restart. For isolated CLI testing with the downloaded package, run `dsh plugin --profile advisor-test add ./advisor-memory-engine-1.8.0.tgz`. If pnpm blocks setup, allow only the verified plugin or run `npm run setup:advisor -- --skip-seed --setup-python` from the package root. Check `npm run doctor` before reviewing.
 2. Reopen Desktop and check `advisor_list_packs` for the plugin's Python and PyMuPDF status. The native plugin uses [package.json](package.json) and [cordis.patch.yml](cordis.patch.yml). The legacy `install:integration` script only patches OneBot.
 3. Ask the agent to list packs and install a suitable pack or subset. The optional `robotics-embodied-ai-global` pack uses full-manuscript extraction. See the [setup playbook](AGENT_INSTALL.md) for historical imports and permissions.
 

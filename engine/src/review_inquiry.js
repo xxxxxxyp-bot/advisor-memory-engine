@@ -74,9 +74,10 @@ async function verify({callLlm,peer,manuscript,candidates,existing,stage='inquir
   if(!candidates.length)return decisions;
   const entries=candidates.map(({anchor,issue,refs,action,purpose,impact,visualEvidence},id)=>({id,anchor,issue,refs,action,purpose,impact,visualEvidence}));
   const detail=existing.map(({anchor,comment,purpose})=>({anchor,comment,purpose}));
+  const instruction=stage==='science-recovery'?judge+'\nFor a first-reading interface or sequence, judge whether the reader could follow the argument at the cited point. A later answer can support adding the signpost. A related question about a parameter or implementation does not resolve an earlier conceptual gap. Distinguish the same proposed edit from the same subject. Test against all other candidates too. Require real endpoints, material gain, and neutral wording.':judge;
   const attempt=async work=>{
     let rows;
-    try{rows=await read(callLlm,stage,peer,judge,{manuscript,existing:detail,candidates:work});}
+    try{rows=await read(callLlm,stage,peer,instruction,{manuscript,existing:detail,candidates:work});}
     catch{return false}
     for(const c of work){
       const matches=rows.filter(r=>sameID(r?.id,c.id)),v=matches[0];

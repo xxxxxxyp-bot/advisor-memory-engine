@@ -274,6 +274,7 @@ export function makeIngestLlmCaller(ctx, config, {manuscriptReview=false, select
   // Capture one selection for the whole review, including all peer checks.
   if (manuscriptReview && !selectionSnapshot) call.forReview = () =>
     makeIngestLlmCaller(ctx, config, {manuscriptReview, selectionSnapshot:{...current()}});
+  call.recoverSparseDecisions = manuscriptReview;
   call.visualReview = config.visualReview;
   call.writingReview = config.writingReview;
   call.writingLayers = config.writingLayers;

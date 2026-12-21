@@ -83,6 +83,8 @@ async function reviewDocument({pages,cards,callLlm,layout,stances,getImage,revie
     return reviewUnit(g.pages,cards,callLlm,local,stances,images);
   };
   const inquiry=dual&&layout.pageText;
+  const safeguard=inquiry&&callLlm.revisionValue!==false;
+  const discovery=safeguard?require('./science_recovery').begin(callLlm,manuscript,chapters):null;
   const research=inquiry?parts.filter(g=>!g.overview&&g.pages.every(p=>p.textBlocks.some(b=>b.text?.trim())))
     .flatMap(g=>['mechanism','alternative'].map(role=>discover({callLlm,manuscript:textMap(g.pages),role,
       chapters:groups.length?[summary(g)]:undefined}))):[];
@@ -121,6 +123,11 @@ async function reviewDocument({pages,cards,callLlm,layout,stances,getImage,revie
   const missing=coverage.decisions.filter(r=>r.status==='unverified').map(r=>r.id);
   if(missing.length||coverage.unverifiedCandidates)coverage.unverifiedCandidates=missing;
   if(inquiry)await require('./inquiry_recheck').recheckDocument({pages,callLlm,manuscript,hits,coverage,getImage});
+  if(safeguard){
+    const ctx={pages,callLlm,manuscript,hits,coverage,getImage};
+    await require('./science_recovery').recover(ctx,discovery,blocks);
+    await require('./revision_value').assessEdits(ctx);
+  }
   return {hits,coverage};
 }
 module.exports={reviewDocument,chapterGroups};

@@ -81,12 +81,18 @@ function backupExisting(memoryDir) {
   return backupDir;
 }
 
+function protectArchive(memoryDir, force) {
+  if (force) return;
+  for (const name of ['nodes.jsonl', 'edges.jsonl', 'proposals.jsonl']) {
+    const file = join(memoryDir, name);
+    if (existsSync(file) && statSync(file).size > 0)
+      throw new Error(`目标记忆库已有数据：${file}（升级请使用 --skip-seed）`);
+  }
+}
+
 function initEmptyMemory(memoryDir, force) {
   mkdirSync(memoryDir, { recursive: true });
-  const existingNodes = join(memoryDir, 'nodes.jsonl');
-  if (existsSync(existingNodes) && statSync(existingNodes).size > 0 && !force) {
-    throw new Error(`目标记忆库已有数据：${existingNodes}（如需强制清空请传 --force）`);
-  }
+  protectArchive(memoryDir, force);
   const backupDir = backupExisting(memoryDir);
   writeFileSync(join(memoryDir, 'nodes.jsonl'), '', 'utf8');
   writeFileSync(join(memoryDir, 'edges.jsonl'), '', 'utf8');
@@ -110,11 +116,7 @@ function installPack(memoryDir, packId, force) {
     throw new Error(`未找到领域包 "${packId}"（可用领域包：${available}）`);
   }
   mkdirSync(memoryDir, { recursive: true });
-  const existingNodes = join(memoryDir, 'nodes.jsonl');
-  if (existsSync(existingNodes) && statSync(existingNodes).size > 0 && !force) {
-    throw new Error(`目标记忆库已有数据：${existingNodes}（如需强制覆盖请传 --force）`);
-  }
-
+  protectArchive(memoryDir, force);
   const backupDir = backupExisting(memoryDir);
   for (const fname of MEMORY_FILES) {
     const src = join(packDir, fname);
@@ -164,11 +166,8 @@ function runPostinstall() {
   if (process.env.ADVISOR_SKIP_POSTINSTALL === '1' || process.env.CI === 'true') {
     return;
   }
-  const defaultMemDir = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'advisor-memory');
-  const cleared = clearDemoPapersFromWorkspace(defaultMemDir);
-  if (cleared > 0) {
-    console.log(`[advisor-memory-engine] Removed ${cleared} built-in demo paper(s) from workspace (real PDFs preserved)`);
-  }
+  // Package updates must never filter papers or rewrite the mentor archive.
+  // Demo cleanup remains available through the explicit --clear-demo option.
   const diag = pythonEnv.diagnoseEnvironment();
   if (diag.pythonReady) {
     console.log(`[advisor-memory-engine] PDF Python/PyMuPDF ready: ${diag.pythonPath} (pymupdf ${diag.pymupdfVersion})`);

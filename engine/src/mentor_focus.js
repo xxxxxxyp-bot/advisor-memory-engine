@@ -170,8 +170,11 @@ function native(rows,adaptive){
 
 // Every pending AI decision belongs to exactly one list. Nothing is saved
 // as a vote, no original is replaced, and an overflow is always explicit.
-function focusCandidates(paper,plan,{route='A',rust=true}={}){
-  if(typeof route!=='string'||!Object.hasOwn(limits,route))throw Error('Unknown focus route');
+function focusCandidates(paper,plan,{route='A',rust=true,limit=require('./candidate_budget').defaultLimit}={}){
+  const bounded=route==='bounded';
+  const compact=bounded||route==='compact';
+  if(compact)require('./candidate_budget').validateLimit(limit);
+  if(typeof route!=='string'||!compact&&!Object.hasOwn(limits,route))throw Error('Unknown focus route');
   const pending=paper.annotations.filter(a=>a.source==='ai'&&a.status==='pending');
   const list=plan.units.flatMap(u=>u.members);
   const members=new Map(list.map(m=>[m.annotationId,m]));
@@ -181,7 +184,12 @@ function focusCandidates(paper,plan,{route='A',rust=true}={}){
     pending.some(a=>!a.id||!members.has(a.id)))throw Error('Stale or ambiguous review plan');
   const visible=textMap(paper.pages);
   const items=pending.map(a=>features(a,members.get(a.id),visible,paper.stage));
-  const rows=encode(items),budget=limits[route],adaptive=route==='E';
+  if(compact){
+    const {compactFeatures}=require('./candidate_budget');
+    items.forEach((f,i)=>compactFeatures(pending[i],normalize(pending[i].text),f));
+  }
+  if(bounded)require('./mentor_priority').contextualize(items,pending,visible,terms);
+  const rows=encode(items),budget=compact?limit:limits[route],adaptive=route==='E';
   let picks,backend='original';
   if(route==='A'||!pending.length)picks=rows.map((_,index)=>({index}));
   else {
@@ -194,18 +202,43 @@ function focusCandidates(paper,plan,{route='A',rust=true}={}){
   const priority=[],reserve=[];
   const protectedCount=rows.filter(r=>r.must).length;
   let free=budget===null?0:Math.max(0,budget-protectedCount);
+  const chosen=[];
   for(const p of picks){
     const a=pending[p.index],f=items[p.index];
-    const show=route==='A'||f.must||(adaptive?p.adaptive:free>0);
+    // Defer similar advice only when the stronger item was actually
+    // selected. Shared terminology alone is not an editing decision.
+    const repeated=compact&&chosen.some(({item,row})=>{
+      if(item.text===a.text)return true;
+      if(item.page!==a.page||row.topic!==f.topic)return false;
+      return (item.excerpt&&item.excerpt===a.excerpt)||
+        (row.refs.filter(k=>f.refs.includes(k)).length>=2&&row.terms.filter(t=>f.terms.includes(t)).length>=2);
+    });
+    // Lexical similarity affects rank. It cannot by itself disqualify
+    // distinct experiments that happen to use the same wording.
+    const eligible=!compact||!repeated&&(bounded||p.base>=50||!chosen.length);
+    const show=route==='A'||f.must||(adaptive?p.adaptive:budget===null||free>0&&eligible);
     if(show&&!f.must&&budget!==null)free--;
     const reasons=[...f.reasons];
-    if(p.overlap)reasons.push('similar-request');
+    if(compact&&show)chosen.push({item:a,row:f});
+    if(repeated||p.overlap)reasons.push('similar-request');
     if(adaptive&&show&&!f.must&&p.score<61)reasons.push('representative');
     const row={annotationId:a.id,page:a.page,lane:f.lane,topic:f.topic,protected:f.must,
       score:p.score??null,reasons};
     (show?priority:reserve).push(row);
   }
+  if(bounded&&budget!==null&&priority.length<budget){
+    // Sharing an anchor does not mean the same edit. Backfill distinct
+    // suggestions only after considering all independent locations.
+    const byId=new Map(pending.map(a=>[a.id,a.text]));
+    const seen=new Set(priority.map(r=>byId.get(r.annotationId)));
+    for(let i=0;i<reserve.length&&priority.length<budget;){
+      const text=byId.get(reserve[i].annotationId);
+      if(seen.has(text)){i++;continue;}
+      seen.add(text);
+      priority.push(...reserve.splice(i,1));
+    }
+  }
   return {paperId:paper.id,baseUpdatedAt:paper.updatedAt,route,backend,budget,protectedCount,
     overflow:budget===null?0:Math.max(0,priority.length-budget),requiredDecisions:pending.length,priority,reserve};
 }
-module.exports={focusCandidates};
+module.exports={focusCandidates,terms};
