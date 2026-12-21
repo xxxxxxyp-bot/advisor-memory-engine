@@ -94,6 +94,7 @@ function outlineText(value){
 async function request(callLlm,stage,instruction,payload,valid){
   const body=JSON.stringify(payload);
   for(let attempt=0;attempt<2;attempt++){
+    if(attempt)callLlm.onRetry?.('format');
     const retry=attempt?'\nCorrect the response format. Return the requested JSON and exact quotations only.':'';
     const raw=await callLlm({stage,images:[],prompt:instruction+retry+'\n'+body,
       ...(['writing-counter-read','writing-outline','writing-local-check'].includes(stage)?{peer:true}:{})});

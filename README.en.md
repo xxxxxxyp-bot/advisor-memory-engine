@@ -1,7 +1,7 @@
 # Advisor-Memory-Engine
 
 **An evolving academic paper review memory engine and interactive review workspace for DeepSeek Harness (DSH) and research groups.**  
-Version **1.8.0** includes the **Edition 14** manuscript review pipeline, an empty JSONL memory store by default and zero npm runtime dependencies. Seven optional [domain packs](packs/README.md) provide 148 criteria and 490 contrastive anchors across 804 nodes and 644 edges. None presets a `MUST_BLOCK` rule. Chat recall uses offline bilingual BM25 ranking by default (`reviewTopK: 6`).
+Version **1.8.3** includes the **Edition 14** manuscript review pipeline, an empty JSONL memory store by default and zero npm runtime dependencies. Seven optional [domain packs](packs/README.md) provide 148 criteria and 490 contrastive anchors across 804 nodes and 644 edges. None presets a `MUST_BLOCK` rule. Chat recall uses offline bilingual BM25 ranking by default (`reviewTopK: 6`).
 
 > **[For AI Agents: OnlyForAI.md](OnlyForAI.md)** · **[中文文档](README.md)** · **[Agent Setup Playbook](AGENT_INSTALL.md)** · **[Domain Packs](packs/README.md)** · **[PDF Ingestor Guide](pdf-ingestor/README.md)**
 
@@ -9,7 +9,11 @@ Version **1.8.0** includes the **Edition 14** manuscript review pipeline, an emp
 
 ## Edition 14 review and local checks
 
-Version 1.8.0 selects up to 12 new suggestions per manuscript. The mentor reviews each one before export. Additional suggestions remain deferred in the workspace, including protected overflow. Manual comments and previously approved or edited suggestions are preserved. The [workspace API](docs/edition14-memory.md) can restore a deferred suggestion for review. The budget applies after model calls. Full-text and image verification can add usage. Cross-round matching and experimental automatic merging are excluded.
+Choose the focus for the next run on the five-position slider from draft revision to scientific review. This guides discovery and selection while keeping verification independent. Select a pending suggestion to link it to the PDF. Preview markers are excluded from exports.
+
+The review panel shows parallel stages, elapsed time, stream attempts, reported tokens and retries. **Call breakdown** lists returned calls against those started so far. Reopen the manuscript to reconnect while DSH is running. **Cancel review** aborts the run without replacing previous comments. Sent requests may still incur charges. In-flight tasks do not survive an app restart.
+
+Version 1.8.3 selects up to 12 new suggestions per manuscript. The mentor reviews each one before export. Additional suggestions remain deferred in the workspace, including protected overflow. Manual comments and previously approved or edited suggestions are preserved. The [workspace API](docs/edition14-memory.md) can restore a deferred suggestion for review. The budget applies after model calls. Full-text and image verification can add usage. The leftmost focus setting checks the introduction for motivation, argument structure, paragraph order and contributions. Verified suggestions can identify sentences to move or split. On a reread of the same unchanged manuscript, the plugin can prioritize rediscovered scientific concerns and flag narrowly supported pending questions from the previous review. The first review after upgrade establishes this history. Prior decisions and edits are excluded. Cross-paper matching and experimental automatic merging remain excluded.
 
 For an upgrade, retain the existing archive, project settings and profiles. Run `npm run doctor` to check PDF support. If needed use `npm run setup:advisor -- --skip-seed --setup-python`.
 
@@ -34,7 +38,7 @@ The [guide](docs/writing-review.md) describes eight common criteria, [public rev
 
 ## Native DSH Desktop setup
 
-1. DSH Desktop 0.2.1-rc.2 reserves the desktop profile for Electron. Use Desktop plugin management for [v1.8.0](https://github.com/xxxxxxyp-bot/advisor-memory-engine/releases/tag/v1.8.0). For a linked checkout, preserve the link and profile settings, update the checkout and restart. For isolated CLI testing with the downloaded package, run `dsh plugin --profile advisor-test add ./advisor-memory-engine-1.8.0.tgz`. If pnpm blocks setup, allow only the verified plugin or run `npm run setup:advisor -- --skip-seed --setup-python` from the package root. Check `npm run doctor` before reviewing.
+1. DSH Desktop 0.2.1-rc.2 reserves the desktop profile for Electron. Use Desktop plugin management for [v1.8.3](https://github.com/xxxxxxyp-bot/advisor-memory-engine/releases/tag/v1.8.3). For a linked checkout, preserve the link and profile settings, update the checkout and restart. For isolated CLI testing with the downloaded package, run `dsh plugin --profile advisor-test add ./advisor-memory-engine-1.8.3.tgz`. If pnpm blocks setup, allow only the verified plugin or run `npm run setup:advisor -- --skip-seed --setup-python` from the package root. Check `npm run doctor` before reviewing.
 2. Reopen Desktop and check `advisor_list_packs` for the plugin's Python and PyMuPDF status. The native plugin uses [package.json](package.json) and [cordis.patch.yml](cordis.patch.yml). The legacy `install:integration` script only patches OneBot.
 3. Ask the agent to list packs and install a suitable pack or subset. The optional `robotics-embodied-ai-global` pack uses full-manuscript extraction. See the [setup playbook](AGENT_INSTALL.md) for historical imports and permissions.
 

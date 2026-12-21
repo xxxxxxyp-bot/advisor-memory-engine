@@ -10,7 +10,7 @@
 
 ```yaml
 project: advisor-memory-engine
-version: 1.8.0
+version: 1.8.3
 review_edition: 14
 first_pass_ai_candidates: 12
 mentor_approval_required: true
@@ -67,7 +67,7 @@ Agents operating or modifying this codebase MUST respect these invariants:
 advisor-memory-engine/
 ├── OnlyForAI.md                  # THIS FILE: machine-facing identity, spec & playbooks
 ├── AGENT_INSTALL.md              # Human+Agent conversational onboarding script
-├── package.json                  # ESM pkg ("advisor-memory-engine" v1.8.0, "dsh-plugin" keyword), zero runtime deps, runs postinstall Python check/setup
+├── package.json                  # ESM pkg ("advisor-memory-engine" v1.8.3, "dsh-plugin" keyword), zero runtime deps, runs postinstall Python check/setup
 ├── cordis.patch.yml              # Default Cordis plugin config block (id: advisor-memory)
 ├── dsh/
 │   ├── host.mjs                  # Cordis entry (apply): registers 9 advisor_* tools, hooks systemPrompt & turn-stopping, mounts viewerRoutes

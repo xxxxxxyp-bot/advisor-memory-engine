@@ -4,13 +4,15 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync,existsSync,createWriteStream,unlinkSync} from 'node:fs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
+import {reviewJobs} from './review-jobs.mjs';
 import workspace from '../engine/src/review_workspace.js';
 const execFileAsync=promisify(execFile);
 const files=['styles.css','app.js','graph3d.js','ferris.js','pdf-review.js'];
 export function viewerRoutes(store,engine,invalidate=()=>{},{callLlm,ws=workspace.ReviewWorkspace.open(store.dir)}={}) {
-  const endpoints=['viewer','graph','state','proposals','papers','paper/pdf','paper/page','paper/export','paper/reveal','paper/annotations','paper/auto-review','paper/finalize',...files,...files.map(f=>'assets/'+f)];
+  const jobs=reviewJobs(ws,{store,engine,callLlm});
+  const endpoints=['viewer','graph','state','proposals','papers','paper/pdf','paper/page','paper/export','paper/reveal','paper/annotations','paper/auto-review','paper/review-start','paper/review-status','paper/review-cancel','paper/finalize',...files,...files.map(f=>'assets/'+f)];
   if(ws.memory)endpoints.push('paper/recheck','paper/review-plan');
-  return endpoints.map(endpoint=>({kind:'exact',path:'/advisor-memory/'+endpoint,async handler(req,res){
+  const routes=endpoints.map(endpoint=>({kind:'exact',path:'/advisor-memory/'+endpoint,async handler(req,res){
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Content-Type','application/json; charset=utf-8');
@@ -46,7 +48,12 @@ export function viewerRoutes(store,engine,invalidate=()=>{},{callLlm,ws=workspac
           res.setHeader('Content-Disposition',`attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(result.filename)}`);
           return res.end(result.buffer);
         }
-        if(endpoint==='papers') value=q.has('id')?await ws.ensureParsed(q.get('id')):ws.listSummaries();
+        if(endpoint==='papers'){
+          const id=q.get('id');
+          const attach=p=>({...p,reviewJob:jobs.latest(p.id)});
+          value=id?attach(await ws.ensureParsed(id)):ws.listSummaries().filter(p=>!p.archivedAt).map(attach);
+        }
+        else if(endpoint==='paper/review-status')value=jobs.status(q.get('id'),q.get('jobId'));
         else if(endpoint==='paper/review-plan') value=ws.reviewPlan(q.get('id'));
         else if(endpoint==='graph') value={nodes:store.allNodes(),edges:store.allEdges(),proposals:engine.listProposals()};
         else if(endpoint==='state') value=store.countByType();
@@ -82,7 +89,14 @@ export function viewerRoutes(store,engine,invalidate=()=>{},{callLlm,ws=workspac
             const {filename,base64,title,firstAuthor,previousPaperId,stage}=a;
             value=await ws.importPdf({filename,base64,title,firstAuthor,previousPaperId,stage});
           }
-          if(endpoint==='paper/auto-review') value=await ws.runAutoReview(a.id,{store,engine,callLlm,force:Boolean(a.force),baseUpdatedAt:a.baseUpdatedAt});
+          if(endpoint==='paper/auto-review')value=await jobs.start(a).done;
+          if(endpoint==='paper/review-start'){
+            const paper=ws.get(a.id);
+            if(paper.archivedAt||paper.status==='finalized'||a.baseUpdatedAt!==paper.updatedAt)
+              throw Error('Paper changed. Reload and retry.');
+            value=jobs.start(a).job.snapshot();
+          }
+          if(endpoint==='paper/review-cancel')value=jobs.cancel(a.id,a.jobId);
           if(endpoint==='paper/recheck') value=await ws.recheckReview(a.id,{callLlm,baseUpdatedAt:a.baseUpdatedAt});
           if(endpoint==='paper/annotations') value=ws.saveAnnotations(a.id,a.annotations,{baseUpdatedAt:a.baseUpdatedAt});
           if(endpoint==='paper/finalize') value=ws.finalizeReview(a.id,{engine,baseUpdatedAt:a.baseUpdatedAt});
@@ -113,4 +127,6 @@ export function viewerRoutes(store,engine,invalidate=()=>{},{callLlm,ws=workspac
       res.end(JSON.stringify(value));
     } catch(e){res.statusCode=400;res.end(JSON.stringify({error:e.message}));}
   }}));
+  Object.defineProperty(routes,'dispose',{value:jobs.close});
+  return routes;
 }

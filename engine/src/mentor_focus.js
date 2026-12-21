@@ -170,7 +170,7 @@ function native(rows,adaptive){
 
 // Every pending AI decision belongs to exactly one list. Nothing is saved
 // as a vote, no original is replaced, and an overflow is always explicit.
-function focusCandidates(paper,plan,{route='A',rust=true,limit=require('./candidate_budget').defaultLimit}={}){
+function focusCandidates(paper,plan,{route='A',rust=true,reviewFocus=0,limit=require('./candidate_budget').defaultLimit}={}){
   const bounded=route==='bounded';
   const compact=bounded||route==='compact';
   if(compact)require('./candidate_budget').validateLimit(limit);
@@ -188,7 +188,12 @@ function focusCandidates(paper,plan,{route='A',rust=true,limit=require('./candid
     const {compactFeatures}=require('./candidate_budget');
     items.forEach((f,i)=>compactFeatures(pending[i],normalize(pending[i].text),f));
   }
-  if(bounded)require('./mentor_priority').contextualize(items,pending,visible,terms);
+  if(bounded){
+    require('./mentor_priority').contextualize(items,pending,visible,terms);
+    const {validateFocus,weight}=require('./review_focus');
+    validateFocus(reviewFocus);
+    items.forEach((item,i)=>weight(item,pending[i],reviewFocus));
+  }
   const rows=encode(items),budget=compact?limit:limits[route],adaptive=route==='E';
   let picks,backend='original';
   if(route==='A'||!pending.length)picks=rows.map((_,index)=>({index}));
@@ -209,6 +214,7 @@ function focusCandidates(paper,plan,{route='A',rust=true,limit=require('./candid
     // selected. Shared terminology alone is not an editing decision.
     const repeated=compact&&chosen.some(({item,row})=>{
       if(item.text===a.text)return true;
+      if(bounded&&require('./candidate_budget').sameMetricQuestion(item,a))return true;
       if(item.page!==a.page||row.topic!==f.topic)return false;
       return (item.excerpt&&item.excerpt===a.excerpt)||
         (row.refs.filter(k=>f.refs.includes(k)).length>=2&&row.terms.filter(t=>f.terms.includes(t)).length>=2);

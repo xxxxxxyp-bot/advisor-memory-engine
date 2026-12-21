@@ -68,6 +68,7 @@ function recoverMath(raw){
 async function request(callLlm,stage,prompt,images,validate,metadata){
   let answer;
   for(let retry=0;retry<2;retry++){
+    if(retry)callLlm.onRetry?.('format');
     answer=await callLlm({stage,peer:true,images,prompt:(retry?'Retry. Follow the JSON format exactly and include every required field.\n':'')+prompt});
     const parsed=looseParse(answer);
     if(validate(parsed))return parsed;

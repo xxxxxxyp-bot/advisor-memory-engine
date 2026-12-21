@@ -6,7 +6,7 @@ export function queue(title,papers,open){
   section.innerHTML='<div class="queuehead"><h2></h2><b></b><div class="arrows"><button aria-label="Previous">↑</button><button aria-label="Next">↓</button></div></div><div class="well"><div class="dots"></div></div>';
   section.querySelector('h2').textContent=title;section.querySelector('b').textContent=papers.length;
   const well=section.querySelector('.well'), dots=well.firstChild;let index=0,down=0,swiped=false,last=0;
-  const cards=papers.map(p=>{const b=document.createElement('button');b.className='paper';const name=document.createElement('strong'),author=document.createElement('small');name.textContent=p.title;author.textContent=p.firstAuthor;b.append(edition(p),name,author);b.onclick=()=>{if(!swiped)open(p);};well.append(b);dots.append(document.createElement('i'));return b;});
+  const cards=papers.map(p=>{const b=document.createElement('button');b.className='paper';const name=document.createElement('strong'),author=document.createElement('small');name.textContent=p.title;author.id='review-'+p.id;author.textContent=p.reviewJob?.state==='running'?'Reviewing · '+p.reviewJob.calls+' calls':p.firstAuthor;b.append(edition(p),name,author);b.onclick=()=>{if(!swiped)open(p);};well.append(b);dots.append(document.createElement('i'));return b;});
   function draw(){cards.forEach((b,i)=>{let pos=(i-index+cards.length)%cards.length;if(pos>2)pos-=cards.length;
     b.style.transform='translateY('+(24+pos*97)+'px) scale('+(pos===0||pos===1?1:.88)+')';b.style.opacity=pos===0||pos===1?1:.35;b.tabIndex=pos===0||pos===1?0:-1;
     dots.children[i].classList.toggle('on',i===index);dots.children[i].style.marginLeft=Math.sin(i/(cards.length||1)*Math.PI)*9+'px';});}

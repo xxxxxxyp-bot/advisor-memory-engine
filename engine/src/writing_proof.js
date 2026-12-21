@@ -45,18 +45,32 @@ async function proveEdits(questions,answers,callLlm,opening={},manuscript={}){
     const q=questions[id],{anchor,quote}=q.reader.location||q;
     return {id,comment,impact,sources:{[anchor]:opening[anchor]||quote,...Object.fromEntries(evidence.map(e=>[e.ref,e.quote]))}};
   });
-  let rows;
-  try{
-    const raw=await callLlm({stage:'writing-proof',peer:true,images:[],prompt:prompt+'\n'+JSON.stringify({items})});
-    rows=JSON.parse(String(raw).trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));
-  }catch{/* Unchecked prose stays pending, without logging private output. */}
+  const verified=new Map();
+  let pending=items;
+  for(let attempt=0;attempt<2&&pending.length;attempt++){
+    if(attempt)callLlm.onRetry?.('format');
+    const repair=attempt?'\nReturn valid JSON for these IDs only. Copy each integer id exactly. Cite only supplied sources. Do not change an objection to obtain approval.':'';
+    let raw;
+    try{
+      raw=await callLlm({stage:'writing-proof',peer:true,images:[],prompt:prompt+repair+'\n'+JSON.stringify({items:pending})});
+    }catch{break;} // A model outage cannot be repaired by a formatting prompt.
+    let rows;
+    try{rows=JSON.parse(String(raw).trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));}
+    catch{continue;}
+    if(!Array.isArray(rows))continue;
+    for(const item of pending){
+      const matches=rows.filter(r=>sameId(r?.id,item.id));
+      const r=matches[0];
+      if(matches.length!==1||!text(r.reason)||!['supported','hold'].includes(r.verdict)||
+        !Array.isArray(r.refs)||!r.refs.every(k=>text(k)&&Object.hasOwn(item.sources,k)))continue;
+      if(r.verdict==='supported'&&!r.refs.some(ref=>kept.find(a=>a.id===item.id).evidence.some(e=>e.ref===ref)))continue;
+      verified.set(item.id,r);
+    }
+    pending=pending.filter(item=>!verified.has(item.id));
+  }
   for(const [index,item] of items.entries()){
-    const a=kept[index],q=questions[a.id],matches=Array.isArray(rows)?rows.filter(r=>sameId(r?.id,item.id)):[];
-    const r=matches[0];
-    const valid=matches.length===1&&text(r.reason)&&['supported','hold'].includes(r.verdict)&&
-      Array.isArray(r.refs)&&r.refs.every(k=>text(k)&&Object.hasOwn(item.sources,k))&&
-      (r.verdict==='hold'||r.refs.some(ref=>a.evidence.some(e=>e.ref===ref)));
-    q.proof=valid?{verdict:r.verdict,reason:r.reason,refs:[...new Set(r.refs)]}:
+    const a=kept[index],q=questions[a.id],r=verified.get(item.id);
+    q.proof=r?{verdict:r.verdict,reason:r.reason,refs:[...new Set(r.refs)]}:
       {verdict:'unverified',reason:'Independent wording check missing or untraceable.',refs:[]};
     const concern=externalComparison(q,a,opening);
     if(concern&&q.proof.verdict==='supported'){

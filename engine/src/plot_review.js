@@ -73,6 +73,7 @@ const prompt=[
 async function readCrop(callLlm,region,peer,model) {
   const image=region.image();
   for(let n=0;n<2;n++) {
+    if(n)callLlm.onRetry?.('format');
     const raw=await callLlm({images:[image],stage:'plot-read',peer,prompt:n?'Return valid JSON only.\n'+prompt:prompt});
     try {
       const parsed=JSON.parse(String(raw).trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));

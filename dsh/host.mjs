@@ -100,16 +100,35 @@ import storage from '../engine/src/store.js';
 import retrieval from '../engine/src/retrieve.js';
 import extraction from '../engine/src/extract.js';
 import pdfIngest from '../engine/src/pdf_ingest.js';
+import {currentReview} from './review-jobs.mjs';
 import workspace from '../engine/src/review_workspace.js';
 import packs from '../engine/src/packs.js';
 
 const tierOutput = 'Tier 1：仅按激活判据和正反实证审稿。满足放行或豁免条件、或没有 MUST_BLOCK 命中时输出 LGTM。SHOULD_RAISE 可提出非阻塞意见。Tier 2：用 <details> 折叠通用审稿雷达。';
 
 async function collectStream(llm, options, {incompleteCode}={}) {
+  const scope=currentReview();
+  const attempt=scope?.job.attempt(scope.stage);
+  const interrupted=()=>attempt?.finish(false);
+  options.signal.addEventListener('abort',interrupted,{once:true});
+  let ok=false;
+  try {
+    const result=await readStream(llm,options,incompleteCode,attempt);
+    ok=true;
+    return result;
+  } finally {
+    options.signal.removeEventListener('abort',interrupted);
+    attempt?.finish(ok);
+  }
+}
+
+async function readStream(llm,options,incompleteCode,attempt) {
   let raw = '';
   let stopped = false;
   for await (const chunk of llm.stream(options)) {
     options.signal.throwIfAborted();
+    if(chunk.type==='usage'||chunk.type==='finish')
+      attempt?.report(chunk.usage??chunk.data??chunk.reason?.usage??chunk);
     if (chunk.type === 'text-delta' && typeof chunk.text === 'string') raw += chunk.text;
     if (chunk.type !== 'finish') continue;
     const reason = chunk.reason ?? chunk;
@@ -127,6 +146,10 @@ async function collectStream(llm, options, {incompleteCode}={}) {
 
 async function extractWithDeadline(llm, options, timeoutMs, dispatch = collectStream) {
   const controller = new AbortController();
+  const job=currentReview()?.job;
+  job?.signal.throwIfAborted();
+  const cancel=()=>controller.abort(job.signal.reason);
+  job?.signal.addEventListener('abort',cancel,{once:true});
   const timer = timeoutMs ? setTimeout(() => controller.abort(new Error('task_timeout')), timeoutMs) : undefined;
   const aborted = new Promise((_, reject) => controller.signal.addEventListener('abort',
     () => reject(controller.signal.reason), {once:true}));
@@ -139,17 +162,19 @@ async function extractWithDeadline(llm, options, timeoutMs, dispatch = collectSt
       } catch (error) {
         if (controller.signal.aborted) throw error;
         if (request.reasoningEffort && /UNSUPPORTED_REASONING_EFFORT/i.test(String(error?.code) + ' ' + String(error))) {
+          job?.retry('reasoning');
           delete request.reasoningEffort;
           continue;
         }
         if (error?.code !== 'EMPTY_RESPONSE') throw error;
         if (retriedEmpty) throw Error(request.provider + '/' + request.model + ' 连续两次未返回回答正文（EMPTY_RESPONSE）');
+        job?.retry('empty');
         retriedEmpty = true;
       }
     }
   };
   try { return await Promise.race([read(), aborted]); }
-  finally { clearTimeout(timer); }
+  finally { clearTimeout(timer);job?.signal.removeEventListener('abort',cancel); }
 }
 
 const peerPairs = new Map([
@@ -274,6 +299,33 @@ export function makeIngestLlmCaller(ctx, config, {manuscriptReview=false, select
   // Capture one selection for the whole review, including all peer checks.
   if (manuscriptReview && !selectionSnapshot) call.forReview = () =>
     makeIngestLlmCaller(ctx, config, {manuscriptReview, selectionSnapshot:{...current()}});
+  // Resolve the exact secondary route before spending tokens on discovery.
+  // prepareCall reads the adapter's catalogue but does not submit a prompt.
+  if(manuscriptReview)call.checkPeer=async (signal,images)=>{
+    const model=call.peerModel;
+    if(!model)return;
+    const provider=config.peerProvider?.trim()||config.provider||current()?.provider;
+    const llm=ctx.get('llm');
+    if(!provider||!llm?.prepareCall)throw peerError('PEER_MODEL_UNAVAILABLE');
+    signal.throwIfAborted();
+    const controller=new AbortController();
+    const stop=()=>controller.abort(signal.reason);
+    signal.addEventListener('abort',stop,{once:true});
+    const timer=setTimeout(()=>controller.abort(peerError('PEER_REVIEW_TIMEOUT')),config.taskTimeoutMs||120000);
+    try{
+      const prepared=await Promise.race([
+        llm.prepareCall({model,provider},controller.signal),
+        new Promise((_,reject)=>controller.signal.addEventListener('abort',()=>reject(controller.signal.reason),{once:true}))
+      ]);
+      if(prepared?.config?.model!==model||prepared.config.provider!==provider||typeof prepared.stream!=='function')
+        throw peerError('PEER_MODEL_UNAVAILABLE');
+      // When Qwen is primary, DeepSeek is the text-only second reader.
+      if(images&&call.model==='deepseek-v4.1-flash-1017'&&!prepared.inputModalities?.includes('image'))throw peerError('PEER_IMAGE_UNAVAILABLE');
+    }catch(e){
+      if(controller.signal.aborted)throw controller.signal.reason;
+      throw peerError(e?.code==='PEER_IMAGE_UNAVAILABLE'?'PEER_IMAGE_UNAVAILABLE':'PEER_MODEL_UNAVAILABLE');
+    }finally{clearTimeout(timer);signal.removeEventListener('abort',stop);}
+  };
   call.recoverSparseDecisions = manuscriptReview;
   call.visualReview = config.visualReview;
   call.writingReview = config.writingReview;
@@ -519,7 +571,9 @@ export function apply(ctx, rawConfig) {
       }[name],parameters:{type:'object',properties,required},output:{schema:{type:"object"},render:(_args,value) => [{type:"text",text:name === 'advisor_recall' ? retrieval.renderCards(value) : JSON.stringify(value)}]},execute}));
   });
   ctx.inject(['webServer'], scope => {
-    for (const route of viewerRoutes(store,engine,()=>renderCache.clear(),{ws,callLlm:makeIngestLlmCaller(ctx, config, {manuscriptReview:true})}))
+    const routes=viewerRoutes(store,engine,()=>renderCache.clear(),{ws,callLlm:makeIngestLlmCaller(ctx, config, {manuscriptReview:true})});
+    scope.effect(()=>routes.dispose);
+    for (const route of routes)
       scope.effect(()=>scope.webServer.register(route));
   });
 }

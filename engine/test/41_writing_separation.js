@@ -20,7 +20,7 @@ const fact={id:0,status:'supported',reason:'The two roles are documented in Meth
 const cards=[{criterion:{id:'private',writingRuleId:'W05',status:'active',content:'MENTOR_PRIVATE',severity:'SHOULD_RAISE'},
   evidence:[{relation:'SATISFIES_PASS',node:{nodeType:'episode',manuscriptExcerpt:'PRIVATE_EXCERPT',reviewComment:'Private.'}}]}];
 const decode=req=>JSON.parse(req.prompt.split('\n').at(-1));
-async function run({questions=[first,deferred],review=[bridge,allow],facts=[fact],peer=false,outline=[],log=[],personal=[],pages=[page(texts)],fail='',modify={}}={}){
+async function run({brokenFacts=false,questions=[first,deferred],review=[bridge,allow],facts=[fact],peer=false,outline=[],log=[],personal=[],pages=[page(texts)],fail='',modify={}}={}){
   const model=Object.assign(async req=>{
     log.push(req);
     if(req.stage===fail)throw Error('private fault');
@@ -30,6 +30,10 @@ async function run({questions=[first,deferred],review=[bridge,allow],facts=[fact
       questions:questions.filter(q=>d.added.includes(q.anchor))});
     if(req.stage==='writing-outline')return JSON.stringify({understanding:'Independent.',questions:outline});
     if(req.stage==='writing-reader')return JSON.stringify(typeof review==='function'?review(d):review);
+    if(req.stage==='writing-facts'&&brokenFacts){
+      brokenFacts=false;
+      return '[{"id":0,"status":"supported","reason":"unfinished';
+    }
     if(req.stage==='writing-facts')return JSON.stringify(facts.map(f=>({
       id:f.id,status:f.status,reason:f.reason,sourceRefs:f.evidence.map(e=>e.ref)
     })));
@@ -40,6 +44,15 @@ async function run({questions=[first,deferred],review=[bridge,allow],facts=[fact
   return {...out,a:out.coverage.writingReview,writing:out.hits.filter(h=>h.writingRuleId)};
 }
 describe('Edition 11 local reading and independent evidence',()=>{
+  it('counts a single repair of an incomplete facts response and still requires independent evidence',async()=>{
+    const {a,writing}=await run({brokenFacts:true});
+    assert.equal(a.workflow.fullTextPasses,2);
+    assert.equal(a.workflow.checked,1);
+    assert.equal(writing.length,1);
+    const bad=await run({brokenFacts:true,facts:[{...fact,status:'uncertain'}]});
+    assert.equal(bad.writing.length,0);
+    assert.equal(bad.a.workflow.fullTextPasses,2);
+  });
   it('seals the opening, distributes teaching material and uses exactly one full manuscript for unresolved writing issues',async()=>{
     const log=[];
     const {a,writing}=await run({peer:true,log,personal:cards});

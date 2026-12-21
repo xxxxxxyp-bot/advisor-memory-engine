@@ -81,19 +81,29 @@ function selectRelease(q,entry,models){
 }
 
 // Each row must stand on its own. One broken id must not discard its
-// siblings. Retry only missing rows and never repeat a complete manuscript.
-async function readRows(callLlm,stage,instruction,payload,items,validate,check){
+// siblings. Repeat a full manuscript only for an unreadable response, never
+// to overturn a factual judgment or bypass a missing source.
+async function readRows(callLlm,stage,instruction,payload,items,validate,check,workflow){
   const results=new Map(),issues=new Map();
   let pending=items;
   for(let attempt=0;attempt<2&&pending.length;attempt++){
     let rows;
     const body=attempt?{...payload,items:pending.map(item=>issues.has(item.id)?
       {...item,revision:issues.get(item.id)}:item)}:payload;
+    if(attempt)callLlm.onRetry?.('format');
     const suffix=attempt?'\nCorrect the response format for these IDs only. Keep the original ids and block references.':'';
+    let raw;
     try{
-      const raw=await callLlm({stage,images:[],prompt:instruction+suffix+'\n'+JSON.stringify(body)});
+      const repair=attempt&&workflow?' Give concise reasons and exact sourceRefs. Return a complete JSON array without fences.':'';
+      if(workflow)workflow.fullTextPasses++;
+      raw=await callLlm({stage,images:[],prompt:instruction+suffix+repair+'\n'+JSON.stringify(body)});
+    }catch{
+      if(workflow)break;
+      continue;
+    }
+    try{
       rows=JSON.parse(String(raw).trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));
-    }catch{rows=[];}
+    }catch{continue;}
     if(!Array.isArray(rows))rows=Array.isArray(rows?.items)?rows.items:[];
     for(const item of pending){
       const matches=rows.filter(r=>intent.sameId(r?.id,item.id));
@@ -103,7 +113,7 @@ async function readRows(callLlm,stage,instruction,payload,items,validate,check){
       else if(row)results.set(item.id,row);
     }
     if(check)check(items,results,issues);
-    if(stage==='writing-facts')break;
+    if(workflow)break;
     pending=items.filter(i=>!results.has(i.id));
   }
   return results;
@@ -233,13 +243,12 @@ async function verifyBridges(state,{callLlm,manuscript,sourceQuote,editorialLang
       .map(q=>({anchor:q.anchor,quote:q.quote,need:q.reader.jointEdit||q.reader.reason}))
   }));
   const payload={items,manuscript,introductionEnd:end,...layers,mentorCriteria:memory.personal};
-  audit.workflow.fullTextPasses++;
   const evidenceTask=audit.purposeReview?substantiate+'\n'+intent.facts:substantiate;
   const facts=await readRows(callLlm,'writing-facts',evidenceTask,payload,items,r=>{
     if(!['supported','uncertain','contradicted'].includes(r.status)||!text(r.reason)||
        !Array.isArray(r.sourceRefs)||!r.sourceRefs.length||!r.sourceRefs.every(ref=>text(ref)&&Object.hasOwn(manuscript,ref)))return;
     return {status:r.status,reason:r.reason,refs:unique(r.sourceRefs)};
-  });
+  },undefined,audit.workflow);
   const ready=[];
   for(const q of bridges){
     const f=facts.get(q.id);

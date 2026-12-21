@@ -83,6 +83,9 @@ async function reviewDocument({pages,cards,callLlm,layout,stances,getImage,revie
     return reviewUnit(g.pages,cards,callLlm,local,stances,images);
   };
   const inquiry=dual&&layout.pageText;
+  // Separate from scientific discovery. Only the last evidence pass can see later sections.
+  const draft=require('./draft_argument');
+  const opening=draft.begin(callLlm,manuscript,pages);
   const safeguard=inquiry&&callLlm.revisionValue!==false;
   const discovery=safeguard?require('./science_recovery').begin(callLlm,manuscript,chapters):null;
   const research=inquiry?parts.filter(g=>!g.overview&&g.pages.every(p=>p.textBlocks.some(b=>b.text?.trim())))
@@ -128,6 +131,8 @@ async function reviewDocument({pages,cards,callLlm,layout,stances,getImage,revie
     await require('./science_recovery').recover(ctx,discovery,blocks);
     await require('./revision_value').assessEdits(ctx);
   }
+  // Science recovery and value judgments must never see proposed structural edits.
+  await draft.finish(opening,{callLlm,coverage,hits,blocks});
   return {hits,coverage};
 }
 module.exports={reviewDocument,chapterGroups};

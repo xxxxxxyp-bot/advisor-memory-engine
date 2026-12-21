@@ -22,6 +22,7 @@ function parseRows(raw) {
 
 async function readImage(callLlm,image,prompt,stage,validate) {
   for (let attempt=0;attempt<2;attempt++) {
+    if(attempt)callLlm.onRetry?.('format');
     const raw=await callLlm({images:[image],stage,prompt:(attempt?'Retry: supply a complete JSON array matching the required fields.\n':'')+prompt});
     try {
       const rows=parseRows(raw);

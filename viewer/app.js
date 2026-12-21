@@ -29,7 +29,23 @@ async function boot(){
     cleanup=workspace(full,api);
     return;
   }
-  cleanup=network(g);
+  const teardown=network(g);
+  const active=papers.filter(p=>p.reviewJob?.state==='running');
+  let refresh;
+  async function update(){
+    if(current!==navigation)return;
+    const results=await Promise.allSettled(active.map(p=>api('paper/review-status?id='+encodeURIComponent(p.id)+'&jobId='+encodeURIComponent(p.reviewJob.jobId))));
+    if(current!==navigation)return;
+    for(const [i,result] of results.entries()){
+      if(result.status==='rejected')continue;
+      if(result.value.state!=='running')return boot();
+      const label=document.getElementById('review-'+active[i].id);
+      if(label)label.textContent='Reviewing · '+result.value.calls+' calls';
+    }
+    refresh=setTimeout(update,3000);
+  }
+  if(active.length)refresh=setTimeout(update,3000);
+  cleanup=()=>{clearTimeout(refresh);teardown();};
   const open=p=>location.hash=p.id;
   queues.replaceChildren(queue('Advisor review',papers.filter(p=>p.status==='waiting_for_check'),open),queue('To Do',papers.filter(p=>p.status==='todo'),open));
   if(papers.some(p=>p.status==='finalized'))queues.append(queue('Finalized',papers.filter(p=>p.status==='finalized'),open));

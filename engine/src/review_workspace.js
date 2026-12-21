@@ -457,16 +457,27 @@ class ReviewWorkspace {
     });
   }
 
-  async runAutoReview(id,{store,callLlm,force=false,baseUpdatedAt,visualReview=callLlm?.visualReview!==false,formatReview=true,candidateLimit=defaultLimit}={}) {
+  async runAutoReview(id,{store,callLlm,force=false,baseUpdatedAt,visualReview=callLlm?.visualReview!==false,formatReview=true,candidateLimit=defaultLimit,job,reviewFocus=0}={}) {
+    const {validateFocus,withFocus}=require('./review_focus');
+    validateFocus(reviewFocus);
+    job?.phase("prepare");
     validateLimit(candidateLimit);
     callLlm=callLlm?.forReview?.() ?? callLlm;
+    if(job)callLlm=job.track(callLlm);
+    callLlm=withFocus(callLlm,reviewFocus);
     const paper=await this.ensureParsed(id);
+    job?.phase("layout");
+    if(paper.archivedAt)throw Error("Paper archived");
     assertRevision(paper,baseUpdatedAt);
     if(paper.status==='finalized')throw Error('Paper already finalized');
     if(paper.parseError && paper.pages.length===1 && paper.pages[0]?.title==='PDF preview unavailable') {
       throw Error(paper.parseError);
     }
     if(paper.status!=='todo' && !force) throw Error('Already reviewed');
+    if(job&&callLlm?.checkPeer){
+      await callLlm.checkPeer(job.signal,Boolean(visualReview&&paper.pdfPath));
+      job.signal.throwIfAborted();
+    }
     const mentor=this.memory?session(this,paper,callLlm):null;
     const localPriorities=p=>this.memory?this.memory.select(p,this.ancestors(p)).preferences.filter(r=>r.prioritize===true):[];
     const priorityIds=new Set(localPriorities(paper).map(r=>r.id));
@@ -487,26 +498,36 @@ class ReviewWorkspace {
       layout.pageText=JSON.parse(result.stdout);
     }
     const getImage=visualReview && layout.pageText ? async page=>{
+      job?.signal.throwIfAborted();
       const {buffer,contentType}=await this.renderPdfPage(id,page,180);
       return {page,mimeType:contentType,data:buffer.toString('base64')};
     } : undefined;
     if(getImage) getImage.regions=async()=>{
+      job?.signal.throwIfAborted();
       const dir=path.join(this.dir,'pages',paper.id);
       const {stdout}=await python(['--plot-regions',path.join(this.dir,paper.pdfPath),dir]);
       return JSON.parse(stdout).map(({file,...region})=>({...region,image:()=>({
         page:region.page,mimeType:'image/png',data:fs.readFileSync(path.join(dir,file)).toString('base64')
       })}));
     };
+    job?.phase("reading");
+    const continuity=require('./science_continuity');
+    const digest=await continuity.fingerprint(paper,paper.pdfPath&&path.join(this.dir,paper.pdfPath));
     const {hits:baseline,coverage}=await reviewManuscript(paper.pages,cards,callLlm,layout,stances,getImage);
-    const hits=baseline.filter(hit=>!isFormattingOnly(hit));
+    const hits=continuity.verifyTables(baseline.filter(hit=>!isFormattingOnly(hit)),paper.pages,coverage);
+    continuity.review(paper,coverage,hits,digest,force);
+    job?.phase("checks");
     const report=await formatTask;
+    job?.phase("memory");
     const commit=mentor && await mentor(hits,{keys,getImage});
-    for(const {page,block,quote,comment,refs,rule,writingRuleId,severity,category,purpose,reviewTrack,valueReviewId,discoveryTrack,rationale,visualEvidence,visualConflict,peerWarning,memoryIds,memoryOnly} of hits) {
+    for(const {page,block,quote,comment,refs,rule,writingRuleId,severity,category,purpose,reviewTrack,valueReviewId,discoveryTrack,draftRepeat,continuity:trace,rationale,visualEvidence,visualConflict,peerWarning,memoryIds,memoryOnly} of hits) {
       generated.push({...annotation(page,{...block,x:pinX(block)},comment), excerpt:quote,
-        evidenceRefs:refs,valueReviewId,discoveryTrack, criterionId:rule?.id, targetKey:keys.get(rule?.id), writingRuleId, severity,category,purpose,reviewTrack,rationale,visualEvidence,visualConflict,peerWarning,memoryIds,memoryOnly});
+        evidenceRefs:refs,valueReviewId,discoveryTrack, criterionId:rule?.id, targetKey:keys.get(rule?.id), writingRuleId, severity,category,purpose,reviewTrack,...(draftRepeat?{draftRepeat:true}:{}),...(trace?{continuity:trace}:{}),rationale,visualEvidence,visualConflict,peerWarning,memoryIds,memoryOnly});
     }
 
+    job?.phase("selection");
     return this.update(id,p=>{
+      job?.signal.throwIfAborted();
       if(p.updatedAt!==paper.updatedAt) throw Error('Paper changed during review. Reload and retry.');
       if(p.status!=='todo' && !force) throw Error('Already reviewed');
       if(force && !generated.some(a=>!a.writingRuleId&&!a.memoryOnly) && (coverage.incompleteRequests || coverage.scienceWarning) &&
@@ -530,7 +551,8 @@ class ReviewWorkspace {
       delete p.candidateReserve;
       p.annotations.sort(flow);
       const current=priorityIds.size?localPriorities(p).filter(r=>priorityIds.has(r.id)):[];
-      applyBudget(p,coverage,candidateLimit,this.memory?.rust??true,current);
+      coverage.reviewFocus=reviewFocus;
+      applyBudget(p,coverage,candidateLimit,this.memory?.rust??true,current,reviewFocus);
       p.status='waiting_for_check';
     });
   }

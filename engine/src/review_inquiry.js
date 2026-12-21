@@ -89,7 +89,7 @@ async function verify({callLlm,peer,manuscript,candidates,existing,stage='inquir
   };
   if(await attempt(entries)){
     const missing=entries.filter(c=>decisions[c.id].status==='unverified');
-    if(missing.length&&missing.length<entries.length)await attempt(missing);
+    if(missing.length&&missing.length<entries.length){callLlm.onRetry?.('missing');await attempt(missing);}
   }
   return decisions;
 }
